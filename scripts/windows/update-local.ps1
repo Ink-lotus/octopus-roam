@@ -43,12 +43,8 @@ try {
         Copy-Item -LiteralPath (Join-Path $sourceDirectory 'static\static.go') -Destination $staticDirectory
         $version = 'v0.1.6-local.' + (Get-Date -Format 'yyyyMMddHHmmss')
         $savedFrontendVersion = $env:VITE_APP_VERSION
-        $savedGoCache = $env:GOCACHE
-        $savedGoModCache = $env:GOMODCACHE
         try {
             $env:VITE_APP_VERSION = $version
-            $env:GOCACHE = Join-Path $sourceDirectory '.tmp-go-cache'
-            $env:GOMODCACHE = Join-Path $sourceDirectory '.tmp-go-mod'
             Push-Location -LiteralPath (Join-Path $sourceDirectory 'web')
             try {
                 & node 'node_modules/typescript/bin/tsc' --noEmit
@@ -64,8 +60,6 @@ try {
             } finally { Pop-Location }
         } finally {
             $env:VITE_APP_VERSION = $savedFrontendVersion
-            $env:GOCACHE = $savedGoCache
-            $env:GOMODCACHE = $savedGoModCache
         }
         $buildInfo = [ordered]@{
             version = $version

@@ -52,7 +52,6 @@ for (const name of Object.keys(baseEnv)) {
 }
 Object.assign(baseEnv, {
     OCTOPUS_ROAM_SKIP_STARTUP_PRICE_UPDATE: '1', GOTOOLCHAIN: 'local', GOPROXY: 'off', GOFLAGS: '-mod=readonly',
-    GOCACHE: path.join(repository, '.tmp-go-cache'), GOMODCACHE: path.join(repository, '.tmp-go-mod'),
     GOOS: 'windows', GOARCH: 'amd64', CGO_ENABLED: '0',
     TEMP: path.join(runRoot, 'stage'), TMP: path.join(runRoot, 'stage'),
 });

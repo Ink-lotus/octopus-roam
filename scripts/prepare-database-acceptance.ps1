@@ -115,9 +115,9 @@ $driverInputs = foreach ($file in $driverFiles) {
 $environment = @{
     GOTOOLCHAIN = 'local'; GOPROXY = 'off'; GOFLAGS = '-mod=readonly'; GOOS = 'windows'; GOARCH = 'amd64'; GOARM = '';
     GOROOT = $goRoot; PATH = $goBin + [IO.Path]::PathSeparator + $env:PATH;
-    CGO_ENABLED = '0'; GOCACHE = (Join-Path $outputPath 'go-cache');
-    GOMODCACHE = $(if ($ModuleCache) { [IO.Path]::GetFullPath($ModuleCache) } else { Join-Path $repository '.tmp-go-mod' })
+    CGO_ENABLED = '0'
 }
+if ($ModuleCache) { $environment.GOMODCACHE = [IO.Path]::GetFullPath($ModuleCache) }
 $saved = @{}
 $executable = Join-Path $outputPath 'database-acceptance.exe'
 try {

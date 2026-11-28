@@ -189,8 +189,6 @@ $saved = @{
     GOTOOLCHAIN = $env:GOTOOLCHAIN
     GOPROXY = $env:GOPROXY
     GOSUMDB = $env:GOSUMDB
-    GOCACHE = $env:GOCACHE
-    GOMODCACHE = $env:GOMODCACHE
     GOOS = $env:GOOS
     GOARCH = $env:GOARCH
     GOARM = $env:GOARM
@@ -208,8 +206,6 @@ try {
     $env:GOPROXY = 'off'
     # Preserve the caller's checksum database configuration. Existing module
     # caches and -mod=readonly provide the offline build inputs.
-    $env:GOCACHE = Join-Path $sourceRoot '.tmp-go-cache'
-    $env:GOMODCACHE = Join-Path $sourceRoot '.tmp-go-mod'
     $env:GOFLAGS = '-mod=readonly'
 
     $frontendOutput = Join-Path $sourceCopy 'static\out'
