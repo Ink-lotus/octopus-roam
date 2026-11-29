@@ -57,6 +57,7 @@ export type ChannelDetail = {
     follow_global_auto_update: boolean;
     max_concurrency: number;
     base_url: string; // 上游地址，各协议共用。
+    merge_v1_path: boolean;
     openai_chat_completion_path: string;
     openai_response_path: string;
     anthropic_message_path: string;

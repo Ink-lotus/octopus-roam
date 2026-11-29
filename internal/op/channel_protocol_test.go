@@ -1,15 +1,120 @@
 package op
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Ink-lotus/octopus-roam/internal/db"
 	"github.com/Ink-lotus/octopus-roam/internal/model"
 )
+
+func TestChannelV1PathsAcrossProbeSaveAndRefresh(t *testing.T) {
+	requests := make(chan string, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests <- r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{"id":"fixture-model"}]}`))
+	}))
+	defer server.Close()
+	config := model.ChannelConfig{
+		Name: t.Name(), BaseURL: server.URL + "/proxy/v1/", AllowedProtocols: model.ProtocolOpenAIChatCompletion,
+		OpenAIChatCompletionPath: "/v1/chat/completions", AnthropicMessagePath: "/custom/v1/messages",
+	}
+	// A draft API request without a stored path policy uses the new-channel rule.
+	var draft model.ChannelFetchModelRequest
+	if err := json.Unmarshal([]byte(fmt.Sprintf(`{"channel":{"base_url":%q,"allowed_protocols":2},"key":"fixture"}`, config.BaseURL)), &draft); err != nil {
+		t.Fatal(err)
+	}
+	if probe, err := ChannelFetchModelsWithClient(t.Context(), draft.Channel, draft.Key, server.Client()); err != nil || probe.OpenAIError != "" {
+		t.Fatalf("draft probe failed: %+v, %v", probe, err)
+	}
+	created, err := ChannelCreate(&model.ChannelDetail{ChannelConfig: config, Keys: []model.ChannelKeyConfig{{Name: "key", Key: "fixture", Enabled: true}}}, t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ChannelDel(created.ID, context.Background()) })
+	result, err := RefreshChannelModelsWithClient(t.Context(), created.ID, model.ChannelModelRefreshOptions{}, server.Client())
+	if err != nil || !result.Success || len(requests) != 2 {
+		t.Fatalf("saved refresh: calls=%d success=%t err=%v", len(requests), result.Success, err)
+	}
+	if before, after := <-requests, <-requests; before != "/proxy/v1/models" || after != before {
+		t.Fatalf("model discovery paths: before=%q after=%q", before, after)
+	}
+	if !created.MergeV1Path || created.OpenAIChatCompletionPath != config.OpenAIChatCompletionPath || created.AnthropicMessagePath != config.AnthropicMessagePath {
+		t.Fatal("save did not preserve the source endpoints")
+	}
+	exported, err := DBExportAll(t.Context())
+	if err != nil || exported.Version != dbDumpChannelPathVersion {
+		t.Fatalf("export with merged paths: %v", err)
+	}
+	rows := categoryFixtureRows(exported.Channels, func(c model.Channel) bool { return c.ID == created.ID })
+	if len(rows) != 1 || !rows[0].MergeV1Path {
+		t.Fatal("export lost the channel path policy")
+	}
+	if err := ChannelDel(created.ID, t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	dump := &model.DBDump{Product: dumpProduct, Version: dbDumpCooldownVersion, Channels: rows}
+	if _, err := DBImportIncremental(t.Context(), dump); err == nil || !strings.Contains(err.Error(), "merge_v1_path") {
+		t.Fatalf("older backup accepted new path semantics: %v", err)
+	}
+	dump.Version = exported.Version
+	if _, err := DBImportIncremental(t.Context(), dump); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := ChannelDetailGet(created.ID)
+	if err != nil || !restored.MergeV1Path || restored.ModelsURL(model.ProtocolOpenAIChatCompletion) != server.URL+"/proxy/v1/models" {
+		t.Fatalf("restored channel lost its models target: %v", err)
+	}
+}
+
+func TestLegacyChannelV1PathsSurviveEdits(t *testing.T) {
+	const id = 980175
+	config := model.ChannelConfig{
+		Name: t.Name(), BaseURL: "https://fixture.invalid/proxy/v1",
+		OpenAIResponsePath: "/v1/custom/responses", AnthropicMessagePath: "/vendor/messages",
+	}
+	if _, err := DBImportIncremental(t.Context(), &model.DBDump{
+		Product: dumpProduct, Version: 1006, Channels: []model.Channel{{ID: id, ChannelConfig: config}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ChannelDel(id, context.Background()) })
+	detail, err := ChannelDetailGet(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	detail.Name += "-renamed"
+	detail.AllowedProtocols = model.ProtocolOpenAIChatCompletion
+	detail.BaseURL += "/"
+	detail.MergeV1Path = true // Saving an unrelated edit must respect the persisted policy.
+	for _, tc := range []struct{ base, want string }{
+		{detail.BaseURL, "/proxy/v1/v1/custom/responses"},
+		{"https://fixture.invalid/another/v1/", "/another/v1/custom/responses"},
+		{"https://fixture.invalid/proxy", "/proxy/v1/custom/responses"},
+		{config.BaseURL, "/proxy/v1/custom/responses"},
+	} {
+		detail.BaseURL = tc.base
+		if _, err := ChannelUpdate(&detail, t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		detail, err = ChannelDetailGet(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		base, endpoint := detail.Endpoint(model.ProtocolOpenAIResponse)
+		if strings.TrimRight(base, "/")+endpoint != "https://fixture.invalid"+tc.want ||
+			detail.OpenAIResponsePath != config.OpenAIResponsePath || detail.AnthropicMessagePath != config.AnthropicMessagePath {
+			t.Fatalf("reopened URL=%q + %q, want %s with original endpoints", base, endpoint, tc.want)
+		}
+	}
+}
 
 func TestChannelAllowedProtocolsApplyToGrantsAndGroups(t *testing.T) {
 	name := fmt.Sprintf("%s-%d", t.Name(), channelRefreshFixtureID.Add(1))

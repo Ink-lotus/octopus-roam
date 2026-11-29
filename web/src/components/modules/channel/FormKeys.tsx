@@ -4,17 +4,18 @@ import { useTranslations } from 'use-intl';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { IconButton } from '@/components/common/IconButton';
-import { useModelProbe } from './probe';
+import type { ModelProbe } from './probe';
 import { grantKey, normalizeAllowedProtocols, type ChannelFormState } from './state';
 
 // FormKeys 渠道凭据的增删改。
 // 凭据改名后其授权要跟着改名, 否则授权会指向已不存在的凭据; 删除凭据同时删掉它的全部授权。
-export function FormKeys({ state, setState }: {
+export function FormKeys({ state, setState, modelProbe }: {
     state: ChannelFormState;
     setState: (next: ChannelFormState) => void;
+    modelProbe: ModelProbe;
 }) {
     const t = useTranslations('channel.form');
-    const { probe, pendingKey } = useModelProbe();
+    const { probe, pendingKey } = modelProbe;
     const [editing, setEditing] = useState<number | null>(null);
     const [draft, setDraft] = useState({ name: '', key: '' });
 
@@ -129,7 +130,7 @@ export function FormKeys({ state, setState }: {
                         />
                         {/* 逐条凭据探测: 各凭据在上游被授权的模型不同, 需按凭据分别取回。 */}
                         <IconButton
-                            onClick={() => probe(state, setState, channelKey.name)}
+                            onClick={() => probe(channelKey.name)}
                             disabled={pendingKey !== null || !channelKey.key.trim() || !state.base_url.trim()}
                             className="size-8"
                             tip={t('modelRefresh')}

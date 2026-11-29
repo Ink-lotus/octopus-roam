@@ -84,6 +84,7 @@ func ChannelCreateWithOptions(detail *model.ChannelDetail, options model.Channel
 	if err := normalizeChannelDetail(detail); err != nil {
 		return nil, err
 	}
+	detail.MergeV1Path = (model.ChannelConfig{}).MergeV1ForBaseURL(detail.BaseURL)
 	var cooldownNotify func()
 	defer runCooldownNotification(&cooldownNotify)
 	channelRefreshCommitMu.Lock()
@@ -148,9 +149,6 @@ func ChannelUpdateWithOptions(detail *model.ChannelDetail, options model.Channel
 	if backupUnavailable.Load() {
 		return nil, ErrBackupCommitted
 	}
-	if _, ok := channelCache.Get(detail.ID); !ok {
-		return nil, fmt.Errorf("channel not found")
-	}
 	var cooldownNotify func()
 	defer runCooldownNotification(&cooldownNotify)
 	channelRefreshCommitMu.Lock()
@@ -160,20 +158,19 @@ func ChannelUpdateWithOptions(detail *model.ChannelDetail, options model.Channel
 	if backupUnavailable.Load() {
 		return nil, ErrBackupCommitted
 	}
-	if !options.CooldownRulesPresent || !options.StripResponsesHistoryPresent || !options.CustomHeaderModelOnlyPresent {
-		current, ok := channelCache.Get(detail.ID)
-		if !ok {
-			return nil, fmt.Errorf("channel not found")
-		}
-		if !options.CooldownRulesPresent {
-			detail.CooldownRules = model.CloneCooldownRules(current.CooldownRules)
-		}
-		if !options.StripResponsesHistoryPresent {
-			detail.StripResponsesHistory = current.StripResponsesHistory
-		}
-		if !options.CustomHeaderModelOnlyPresent {
-			detail.CustomHeaderModelOnly = current.CustomHeaderModelOnly
-		}
+	current, ok := channelCache.Get(detail.ID)
+	if !ok {
+		return nil, fmt.Errorf("channel not found")
+	}
+	detail.MergeV1Path = current.MergeV1ForBaseURL(detail.BaseURL)
+	if !options.CooldownRulesPresent {
+		detail.CooldownRules = model.CloneCooldownRules(current.CooldownRules)
+	}
+	if !options.StripResponsesHistoryPresent {
+		detail.StripResponsesHistory = current.StripResponsesHistory
+	}
+	if !options.CustomHeaderModelOnlyPresent {
+		detail.CustomHeaderModelOnly = current.CustomHeaderModelOnly
 	}
 	if err := normalizeChannelDetail(detail); err != nil {
 		return nil, err
@@ -185,7 +182,7 @@ func ChannelUpdateWithOptions(detail *model.ChannelDetail, options model.Channel
 		// 而统计列由转发累加, 不在提交范围内, 整行覆盖会把它抹回提交时的旧值。
 		if err := tx.Model(&model.Channel{}).Where("id = ?", detail.ID).
 			Select("name", "dialect", "enabled", "follow_global_auto_update", "max_concurrency", "allowed_protocols", "base_url",
-				"openai_chat_completion_path", "openai_response_path", "anthropic_message_path",
+				"merge_v1_path", "openai_chat_completion_path", "openai_response_path", "anthropic_message_path",
 				"proxy", "channel_proxy", "custom_header", "custom_header_model_only", "cooldown_rules", "strip_responses_history", "param_override", "match_regex").
 			Updates(&model.Channel{ChannelConfig: detail.ChannelConfig}).Error; err != nil {
 			return fmt.Errorf("failed to update channel: %w", err)
@@ -255,13 +252,13 @@ func normalizeChannelConfig(config model.ChannelConfig) (model.ChannelConfig, er
 		return config, fmt.Errorf("channel allowed protocols %d contains undefined bits", config.AllowedProtocols)
 	}
 	var err error
-	if config.OpenAIChatCompletionPath, err = normalizedPath(config.OpenAIChatCompletionPath, "/v1/chat/completions"); err != nil {
+	if config.OpenAIChatCompletionPath, err = normalizedPath(config.OpenAIChatCompletionPath, model.DefaultChatPath); err != nil {
 		return config, err
 	}
-	if config.OpenAIResponsePath, err = normalizedPath(config.OpenAIResponsePath, "/v1/responses"); err != nil {
+	if config.OpenAIResponsePath, err = normalizedPath(config.OpenAIResponsePath, model.DefaultResponsePath); err != nil {
 		return config, err
 	}
-	if config.AnthropicMessagePath, err = normalizedPath(config.AnthropicMessagePath, "/v1/messages"); err != nil {
+	if config.AnthropicMessagePath, err = normalizedPath(config.AnthropicMessagePath, model.DefaultMessagePath); err != nil {
 		return config, err
 	}
 	if config.CustomHeader == nil {

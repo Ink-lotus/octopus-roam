@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"path"
 	"reflect"
 	"sort"
 	"strings"
@@ -156,22 +155,22 @@ func ChannelFetchModelsWithClient(ctx context.Context, target model.ChannelConfi
 	var openaiErr, anthropicErr error
 	var wg sync.WaitGroup
 	openAIAllowed := target.AllowedProtocols & (model.ProtocolOpenAIChatCompletion | model.ProtocolOpenAIResponse)
-	openAIModelPath := target.OpenAIResponsePath
+	openAIProtocol := model.ProtocolOpenAIResponse
 	if target.AllowedProtocols&model.ProtocolOpenAIResponse == 0 {
-		openAIModelPath = target.OpenAIChatCompletionPath
+		openAIProtocol = model.ProtocolOpenAIChatCompletion
 	}
 	if openAIAllowed != 0 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			openaiModels, openaiErr = fetchOpenAIChannelModels(client, ctx, target, key, channelModelsURL(target.BaseURL, openAIModelPath))
+			openaiModels, openaiErr = fetchOpenAIChannelModels(client, ctx, target, key, target.ModelsURL(openAIProtocol))
 		}()
 	}
 	if target.AllowedProtocols&model.ProtocolAnthropicMessage != 0 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			anthropicModels, anthropicErr = fetchAnthropicChannelModels(client, ctx, target, key, channelModelsURL(target.BaseURL, target.AnthropicMessagePath))
+			anthropicModels, anthropicErr = fetchAnthropicChannelModels(client, ctx, target, key, target.ModelsURL(model.ProtocolAnthropicMessage))
 		}()
 	}
 	wg.Wait()
@@ -830,17 +829,6 @@ func decodeChannelModelList[T any](response *http.Response) (T, error) {
 		return result, err
 	}
 	return result, nil
-}
-
-func channelModelsURL(baseURL, protocolPath string) string {
-	parent := path.Dir(strings.TrimRight(protocolPath, "/"))
-	if strings.HasSuffix(parent, "/chat") {
-		parent = path.Dir(parent)
-	}
-	if parent == "." || parent == "/" {
-		parent = ""
-	}
-	return strings.TrimRight(baseURL, "/") + parent + "/models"
 }
 
 func errorText(err error) string {

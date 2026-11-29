@@ -37,7 +37,8 @@ func TestValidateDumpOrigin(t *testing.T) {
 		{"roam six", &model.DBDump{Product: "octopus-roam", Version: 6}, "unsupported octopus-roam"},
 		{"roam server archives", &model.DBDump{Product: "octopus-roam", Version: 1005}, ""},
 		{"roam extended cooldown", &model.DBDump{Product: "octopus-roam", Version: 1006}, ""},
-		{"future roam", &model.DBDump{Product: "octopus-roam", Version: 1007}, "unsupported octopus-roam"},
+		{"roam channel paths", &model.DBDump{Product: "octopus-roam", Version: 1007}, ""},
+		{"future roam", &model.DBDump{Product: "octopus-roam", Version: 1008}, "unsupported octopus-roam"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := validateDumpOrigin(tc.dump)
@@ -65,10 +66,10 @@ func TestDumpConstantsAreIndependentOfUpstream(t *testing.T) {
 			t.Fatalf("missing upstream %d", version)
 		}
 	}
-	if len(roamDumpVersions) != 7 {
+	if len(roamDumpVersions) != 8 {
 		t.Fatal("roam whitelist changed")
 	}
-	for _, version := range []int{1000, 1001, 1002, 1003, 1004, 1005, 1006} {
+	for _, version := range []int{1000, 1001, 1002, 1003, 1004, 1005, 1006, 1007} {
 		if _, ok := roamDumpVersions[version]; !ok {
 			t.Fatalf("missing roam %d", version)
 		}

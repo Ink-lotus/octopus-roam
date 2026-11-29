@@ -20,14 +20,15 @@ import (
 )
 
 const (
-	dumpProduct           = "octopus-roam"
-	dbDumpVersion         = 1004
-	dbDumpCooldownVersion = 1006
+	dumpProduct              = "octopus-roam"
+	dbDumpVersion            = 1004
+	dbDumpCooldownVersion    = 1006
+	dbDumpChannelPathVersion = 1007
 )
 
 // 只接受逐表审计过的上游格式。同步上游时不得带入其常量或扩大白名单。
 var upstreamDumpVersions = map[int]struct{}{0: {}, 5: {}}
-var roamDumpVersions = map[int]struct{}{1000: {}, 1001: {}, 1002: {}, 1003: {}, dbDumpVersion: {}, 1005: {}, dbDumpCooldownVersion: {}}
+var roamDumpVersions = map[int]struct{}{1000: {}, 1001: {}, 1002: {}, 1003: {}, dbDumpVersion: {}, 1005: {}, dbDumpCooldownVersion: {}, dbDumpChannelPathVersion: {}}
 
 var ErrBackupWrite = errors.New("backup could not be imported; no changes were applied")
 
@@ -151,6 +152,10 @@ func exportBackupSnapshot(conn *gorm.DB) (*model.DBDump, error) {
 		}
 	}
 	for _, channel := range d.Channels {
+		if channel.MergeV1Path {
+			d.Version = dbDumpChannelPathVersion
+			break
+		}
 		for _, rule := range channel.CooldownRules {
 			if rule.Scope == model.CooldownScopeKey || rule.NotifyWebhook {
 				d.Version = dbDumpCooldownVersion
@@ -332,7 +337,7 @@ func cloneBackupInput(source *model.DBDump) *model.DBDump {
 // Preserve useful version/field diagnostics without exposing those values.
 func safeBackupFeatureError(err error) string {
 	message := err.Error()
-	for _, field := range []string{"platform categories", "group_categories", "cooldown_rules", "strip_responses_history", "custom_header_model_only"} {
+	for _, field := range []string{"platform categories", "group_categories", "cooldown_rules", "strip_responses_history", "custom_header_model_only", "merge_v1_path"} {
 		if strings.Contains(message, field) {
 			return "invalid or unsupported " + field
 		}
@@ -370,6 +375,9 @@ func validateBackupFeatureFields(dump *model.DBDump) error {
 		}
 		if !hasModelOnlyHeaders && dump.Channels[i].CustomHeaderModelOnly {
 			return fmt.Errorf("backup version %d cannot contain custom_header_model_only", dump.Version)
+		}
+		if dump.Channels[i].MergeV1Path && (dump.Product != dumpProduct || dump.Version < dbDumpChannelPathVersion) {
+			return fmt.Errorf("backup version %d cannot contain merge_v1_path", dump.Version)
 		}
 		dump.Channels[i].CooldownRules = rules
 	}

@@ -12,7 +12,7 @@ import {
     SelectValue,
 } from '@/components/ui/select';
 import { IconButton } from '@/components/common/IconButton';
-import { useModelProbe } from './probe';
+import type { ModelProbe } from './probe';
 import { grantKey, normalizeAllowedProtocols, type ChannelFormState } from './state';
 
 // GrantCells 渲染一行右侧固定的四格: chat, response, message 三个协议勾选和一个删除。
@@ -89,12 +89,13 @@ function GrantCells({ state, setState, models, keyNames, remove, icon: Icon, tip
 // FormGrants 模型集合与授权矩阵。
 // 模型行的复选框一键设置该模型下所有凭据, 凭据子行只改自己那一条授权;
 // 协议位全为空即该授权不存在, 提交时被丢弃。
-export function FormGrants({ state, setState }: {
+export function FormGrants({ state, setState, modelProbe }: {
     state: ChannelFormState;
     setState: (next: ChannelFormState) => void;
+    modelProbe: ModelProbe;
 }) {
     const t = useTranslations('channel.form');
-    const { probe, pendingKey } = useModelProbe();
+    const { probe, pendingKey } = modelProbe;
     const [expanded, setExpanded] = useState<Set<string>>(new Set()); // 已展开的模型名, 支持同时展开多个。
     const [adding, setAdding] = useState('');
     const [selectedKey, setSelectedKey] = useState('');
@@ -173,7 +174,7 @@ export function FormGrants({ state, setState }: {
                     <Plus className="size-4" />
                 </IconButton>
                 <IconButton
-                    onClick={() => probe(state, setState, activeKey)}
+                    onClick={() => probe(activeKey)}
                     disabled={pendingKey !== null || !state.base_url.trim()}
                     className="size-9"
                     tip={t('modelRefresh')}

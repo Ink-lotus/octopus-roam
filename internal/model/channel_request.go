@@ -6,6 +6,27 @@ import (
 	"fmt"
 )
 
+// 未传拼接方式的探测请求按新渠道处理。显式 false 来自尚未改址的旧渠道。
+func (request *ChannelFetchModelRequest) UnmarshalJSON(data []byte) error {
+	var wire struct {
+		Channel struct {
+			ChannelConfig
+			MergeV1Path *bool `json:"merge_v1_path"`
+		} `json:"channel"`
+		Key string `json:"key"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	request.Channel, request.Key = wire.Channel.ChannelConfig, wire.Key
+	if wire.Channel.MergeV1Path == nil {
+		request.Channel.MergeV1Path = (ChannelConfig{}).MergeV1ForBaseURL(request.Channel.BaseURL)
+	} else {
+		request.Channel.MergeV1Path = *wire.Channel.MergeV1Path
+	}
+	return nil
+}
+
 // UnmarshalJSON records whether optional channel fields were submitted so an
 // update can preserve the stored value when an older caller omits a new field.
 func (request *ChannelSaveRequest) UnmarshalJSON(data []byte) error {

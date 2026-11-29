@@ -18,14 +18,17 @@ import { Switch } from '@/components/ui/switch';
 import { useChannelPreferences } from '@/stores/channel';
 import { FormGrants } from './FormGrants';
 import { FormKeys } from './FormKeys';
+import { useModelProbe } from './probe';
 import { IconButton } from '@/components/common/IconButton';
 import { RegexFilterField } from '@/components/common/RegexFilterField';
 import { isValidRegex } from '@/lib/regex';
 import { MAX_COOLDOWN_SECONDS, type CooldownRule } from '@/api/cooldown';
 import {
     channelNameFromURL,
+    effectiveProtocolPath,
     emptyFormState,
     fromChannel,
+    mergeV1ForBaseURL,
     normalizeAllowedProtocols,
     toChannelDetail,
     type ChannelFormState,
@@ -99,6 +102,7 @@ function ChannelFormFields({ channel, onBack, onFilterEditorOpenChange }: {
     const saveAutoAddGroups = useChannelPreferences((preferences) => preferences.setAutoAddGroups);
     const [autoAddGroups, setAutoAddGroups] = useState(savedAutoAddGroups);
     const [state, setState] = useState<ChannelFormState>(channel ? fromChannel(channel) : emptyFormState);
+    const modelProbe = useModelProbe(state, setState);
     const [automaticName, setAutomaticName] = useState(!channel?.name.trim()
         || channel.name === channelNameFromURL(channel.base_url));
     const [step, setStep] = useState<StepID>(channel ? 'connection' : 'preset');
@@ -124,12 +128,17 @@ function ChannelFormFields({ channel, onBack, onFilterEditorOpenChange }: {
         { id: 'advanced', label: t('stepAdvanced') },
     ];
 
+    const baseURLFields = (baseURL: string) => ({
+        base_url: baseURL,
+        merge_v1_path: mergeV1ForBaseURL(baseURL, channel),
+        name: automaticName ? channelNameFromURL(baseURL) : state.name,
+    });
+
     const applyPreset = (preset: ChannelPreset) => {
         setState({
             ...state,
-            name: automaticName ? channelNameFromURL(preset.base_url) : state.name,
+            ...baseURLFields(preset.base_url),
             dialect: preset.dialect,
-            base_url: preset.base_url,
             openai_chat_completion_path: preset.openai_chat_completion_path,
             openai_response_path: preset.openai_response_path,
             anthropic_message_path: preset.anthropic_message_path,
@@ -225,43 +234,36 @@ function ChannelFormFields({ channel, onBack, onFilterEditorOpenChange }: {
                                     id={`${idPrefix}-base-url`}
                                     type="url"
                                     value={state.base_url}
-                                    onChange={(e) => setState({
-                                        ...state,
-                                        base_url: e.target.value,
-                                        name: automaticName ? channelNameFromURL(e.target.value) : state.name,
-                                    })}
+                                    onChange={(e) => setState({ ...state, ...baseURLFields(e.target.value) })}
                                     className="rounded-xl"
                                     required
                                 />
                             </div>
-                            <FormKeys state={state} setState={setState} />
+                            <FormKeys state={state} setState={setState} modelProbe={modelProbe} />
                             {([
                                 ['openai_chat_completion_path', 'OpenAI Chat', Protocol.OpenAIChatCompletion],
                                 ['openai_response_path', 'OpenAI Responses', Protocol.OpenAIResponse],
-                                ['anthropic_message_path', 'Anthropic', Protocol.AnthropicMessage],
+                                ['anthropic_message_path', 'Anthropic Messages', Protocol.AnthropicMessage],
                             ] as const).map(([field, label, bit]) => (
-                                <div key={field} className="space-y-2">
-                                    <div className="flex items-center justify-between gap-2">
+                                <div key={field} className="flex items-center justify-between gap-3">
+                                    <div className="min-w-0 space-y-1">
                                         <Label htmlFor={`${idPrefix}-${field}`}>{label}</Label>
-                                        <Switch
-                                            aria-label={label}
-                                            title={t('allowedProtocolsHint')}
-                                            checked={(state.allowed_protocols & bit) !== 0}
-                                            disabled={state.allowed_protocols === bit}
-                                            onCheckedChange={(checked) => setState({
-                                                ...state,
-                                                allowed_protocols: normalizeAllowedProtocols(
-                                                    checked ? state.allowed_protocols | bit : state.allowed_protocols & ~bit,
-                                                ),
-                                            })}
-                                        />
+                                        <code id={`${idPrefix}-${field}-preview`} className="block break-all text-xs text-muted-foreground">
+                                            {effectiveProtocolPath(state, field)}
+                                        </code>
                                     </div>
-                                    <Input
+                                    <Switch
                                         id={`${idPrefix}-${field}`}
-                                        value={state[field]}
-                                        onChange={(e) => setState({ ...state, [field]: e.target.value })}
-                                        aria-invalid={state[field] !== '' && !state[field].startsWith('/')}
-                                        className="rounded-xl font-mono text-sm"
+                                        aria-describedby={`${idPrefix}-${field}-preview`}
+                                        title={t('allowedProtocolsHint')}
+                                        checked={(state.allowed_protocols & bit) !== 0}
+                                        disabled={state.allowed_protocols === bit}
+                                        onCheckedChange={(checked) => setState({
+                                            ...state,
+                                            allowed_protocols: normalizeAllowedProtocols(
+                                                checked ? state.allowed_protocols | bit : state.allowed_protocols & ~bit,
+                                            ),
+                                        })}
                                     />
                                 </div>
                             ))}
@@ -279,7 +281,7 @@ function ChannelFormFields({ channel, onBack, onFilterEditorOpenChange }: {
                         </div>
                     )}
 
-                    {step === 'grants' && <FormGrants state={state} setState={setState} />}
+                    {step === 'grants' && <FormGrants state={state} setState={setState} modelProbe={modelProbe} />}
 
                     {step === 'advanced' && (
                         <div className="space-y-4 pt-2">

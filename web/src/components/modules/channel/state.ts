@@ -7,6 +7,7 @@ export type ChannelFormState = {
     name: string;
     dialect: ChannelDetail['dialect'];
     base_url: string;
+    merge_v1_path: boolean;
     enabled: boolean;
     follow_global_auto_update: boolean;
     max_concurrency: number;
@@ -53,10 +54,43 @@ export function channelNameFromURL(baseURL: string) {
     }
 }
 
+export function mergeV1ForBaseURL(baseURL: string, saved?: ChannelDetail) {
+    try {
+        const value = baseURL.trim();
+        const prefix = new URL(value).pathname.replace(/\/+$/, '');
+        const needsPathJoin = prefix.endsWith('/v1') || /[?#]/.test(value);
+        const withoutTrailingSlashes = (raw: string) => raw.replace(/^[^?#]+/, prefix => prefix.replace(/\/+$/, ''));
+        return !value.endsWith('##') && needsPathJoin && (!saved || saved.merge_v1_path
+            || withoutTrailingSlashes(value) !== withoutTrailingSlashes(saved.base_url));
+    } catch {
+        return false;
+    }
+}
+
+type ProtocolPathField = 'openai_chat_completion_path' | 'openai_response_path' | 'anthropic_message_path';
+
+export function effectiveProtocolPath(state: ChannelFormState, field: ProtocolPathField) {
+    const endpoint = state[field];
+    const base = state.base_url.trim();
+    try {
+        if (!state.merge_v1_path) {
+            // 旧版转换器支持用 ## 指定 OpenAI 请求的完整 URL。
+            if (base.endsWith('##') && field !== 'anthropic_message_path') return new URL(base.slice(0, -2)).pathname;
+            return new URL(base.replace(/#$/, '').replace(/\/+$/, '') + endpoint).pathname;
+        }
+        const prefix = new URL(base).pathname.replace(/\/+$/, '');
+        const pathname = endpoint.split(/[?#]/, 1)[0];
+        return (/^\/v1(?:\/|$)/.test(pathname) ? prefix.replace(/\/v1$/, '') : prefix) + pathname;
+    } catch {
+        return endpoint.split(/[?#]/, 1)[0];
+    }
+}
+
 export const emptyFormState: ChannelFormState = {
     name: '',
     dialect: 'generic',
     base_url: '',
+    merge_v1_path: false,
     enabled: true,
     follow_global_auto_update: true,
     max_concurrency: 0,
@@ -84,14 +118,15 @@ export function fromChannel(channel: ChannelDetail): ChannelFormState {
         name: channel.name,
         dialect: channel.dialect,
         base_url: channel.base_url,
+        merge_v1_path: channel.merge_v1_path ?? false,
         enabled: channel.enabled,
         follow_global_auto_update: channel.follow_global_auto_update ?? true,
         max_concurrency: channel.max_concurrency ?? 0,
         allowed_protocols: allowedProtocols,
         proxy: channel.proxy,
-        openai_chat_completion_path: channel.openai_chat_completion_path,
-        openai_response_path: channel.openai_response_path,
-        anthropic_message_path: channel.anthropic_message_path,
+        openai_chat_completion_path: channel.openai_chat_completion_path || emptyFormState.openai_chat_completion_path,
+        openai_response_path: channel.openai_response_path || emptyFormState.openai_response_path,
+        anthropic_message_path: channel.anthropic_message_path || emptyFormState.anthropic_message_path,
         keys: channel.keys.map(({ name, key, enabled }) => ({ name, key, enabled })),
         models: [...channel.models],
         grants: new Map(channel.grants.map((g) => [grantKey(g.model_name, g.key_name), g.protocols])),
@@ -116,6 +151,7 @@ export function toChannelConfig(state: ChannelFormState) {
         max_concurrency: state.max_concurrency,
         allowed_protocols: normalizeAllowedProtocols(state.allowed_protocols),
         base_url: state.base_url.trim(),
+        merge_v1_path: state.merge_v1_path,
         openai_chat_completion_path: state.openai_chat_completion_path.trim(),
         openai_response_path: state.openai_response_path.trim(),
         anthropic_message_path: state.anthropic_message_path.trim(),

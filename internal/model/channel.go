@@ -48,6 +48,7 @@ type ChannelConfig struct {
 	MaxConcurrency           int            `json:"max_concurrency" gorm:"not null;default:0"`                                                          // 0 表示不限。
 	AllowedProtocols         Protocol       `json:"allowed_protocols" gorm:"not null;default:14"`                                                       // 渠道允许参与的协议位掩码。
 	BaseURL                  string         `json:"base_url"`                                                                                           // 上游地址, 各协议共用。
+	MergeV1Path              bool           `json:"merge_v1_path" gorm:"column:merge_v1_path;not null;default:false"`                                   // 地址末段与端点首段均为 v1 时合并；旧渠道保留原拼接方式。
 	OpenAIChatCompletionPath string         `json:"openai_chat_completion_path" gorm:"column:openai_chat_completion_path;default:/v1/chat/completions"` // OpenAI Chat Completions 请求路径; 留空由后端填默认路径。
 	OpenAIResponsePath       string         `json:"openai_response_path" gorm:"column:openai_response_path;default:/v1/responses"`                      // OpenAI Responses 请求路径; 留空由后端填默认路径。
 	AnthropicMessagePath     string         `json:"anthropic_message_path" gorm:"column:anthropic_message_path;default:/v1/messages"`                   // Anthropic Messages 请求路径; 留空由后端填默认路径。
