@@ -5,17 +5,18 @@ type Protocol uint8
 
 // 协议位从 1 << 1 开始, 1 << 0 保留待用; 位值会落库并与前端交互, 不可再变更。
 const (
-	ProtocolOpenAIChatCompletion Protocol = 1 << 1                                                                           // OpenAI Chat Completions 协议。
-	ProtocolOpenAIResponse       Protocol = 1 << 2                                                                           // OpenAI Responses 协议。
-	ProtocolAnthropicMessage     Protocol = 1 << 3                                                                           // Anthropic Messages 协议。
-	ProtocolAll                  Protocol = ProtocolOpenAIChatCompletion | ProtocolOpenAIResponse | ProtocolAnthropicMessage // 当前定义的全部协议。
+	ProtocolOpenAIChatCompletion Protocol = 1 << 1 // OpenAI Chat Completions 协议。
+	ProtocolOpenAIResponse       Protocol = 1 << 2 // OpenAI Responses 协议。
+	ProtocolAnthropicMessage     Protocol = 1 << 3 // Anthropic Messages 协议。
+	ProtocolGeminiContents       Protocol = 1 << 4
+	ProtocolLegacy               Protocol = ProtocolOpenAIChatCompletion | ProtocolOpenAIResponse | ProtocolAnthropicMessage
+	ProtocolAll                  Protocol = ProtocolLegacy | ProtocolGeminiContents
 )
 
-// NormalizeProtocols 将缺省的协议掩码解释为全部协议。旧渠道和旧备份没有
-// allowed_protocols 字段，JSON 解码后会得到零值，必须在所有读写边界保持旧行为。
+// 旧渠道和旧备份的零值只启用原三项协议，Gemini 需要显式选择。
 func NormalizeProtocols(protocols Protocol) Protocol {
 	if protocols == 0 {
-		return ProtocolAll
+		return ProtocolLegacy
 	}
 	return protocols
 }
@@ -185,7 +186,7 @@ type CustomHeader struct {
 // 按凭据拉取上游模型列表的请求; 渠道尚未保存时也可试拉, 故随请求携带拉取所需的渠道配置。
 // 直接收整份渠道配置而不另立探测专用形状: 探测发生在编辑表单内, 提交方手上本就是完整配置,
 // 且探测用的地址, 路径, 代理与过滤表达式必须与保存后生效的完全一致, 收同一份即可; 探测用不上的字段忽略即可。
-// 不指定协议: 一次探测同时试 OpenAI 与 Anthropic 两侧, 协议支持情况由各侧的响应决定。
+// 服务端并发探测渠道启用的协议族，按各模型目录的响应合并协议位。
 type ChannelFetchModelRequest struct {
 	Channel ChannelConfig `json:"channel"`                // 用于拉取的渠道配置, 提供地址, 路径, 代理与 Header。
 	Key     string        `json:"key" binding:"required"` // 拉取使用的上游凭据。
@@ -236,9 +237,30 @@ type ChannelModelRefreshResult struct {
 	KeyResults    []ChannelModelRefreshKeyResult `json:"key_results"`
 }
 
-// 一个渠道凭据的模型探测, 协议侧的错误保留在结果中; 仅当两侧均失败时该 Key 才失败。
+// 每份凭据保留各协议族的探测错误，刷新时据此保护已有授权。
 type ChannelModelFetchResult struct {
 	Models         []ChannelFetchModel
 	OpenAIError    string
 	AnthropicError string
+	GeminiError    string
+}
+
+// FailedProtocols groups Chat and Responses because they share a model list.
+func (r ChannelModelFetchResult) FailedProtocols(allowed Protocol) (Protocol, []string) {
+	var failed Protocol
+	var messages []string
+	for _, family := range []struct {
+		bits          Protocol
+		name, message string
+	}{
+		{ProtocolOpenAIChatCompletion | ProtocolOpenAIResponse, "openai", r.OpenAIError},
+		{ProtocolAnthropicMessage, "anthropic", r.AnthropicError},
+		{ProtocolGeminiContents, "gemini", r.GeminiError},
+	} {
+		if bits := allowed & family.bits; bits != 0 && family.message != "" {
+			failed |= bits
+			messages = append(messages, family.name+": "+family.message)
+		}
+	}
+	return failed, messages
 }

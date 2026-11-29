@@ -24,11 +24,12 @@ const (
 	dbDumpVersion            = 1004
 	dbDumpCooldownVersion    = 1006
 	dbDumpChannelPathVersion = 1007
+	dbDumpGeminiVersion      = 1008
 )
 
 // 只接受逐表审计过的上游格式。同步上游时不得带入其常量或扩大白名单。
 var upstreamDumpVersions = map[int]struct{}{0: {}, 5: {}}
-var roamDumpVersions = map[int]struct{}{1000: {}, 1001: {}, 1002: {}, 1003: {}, dbDumpVersion: {}, 1005: {}, dbDumpCooldownVersion: {}, dbDumpChannelPathVersion: {}}
+var roamDumpVersions = map[int]struct{}{1000: {}, 1001: {}, 1002: {}, 1003: {}, dbDumpVersion: {}, 1005: {}, dbDumpCooldownVersion: {}, dbDumpChannelPathVersion: {}, dbDumpGeminiVersion: {}}
 
 var ErrBackupWrite = errors.New("backup could not be imported; no changes were applied")
 
@@ -162,7 +163,24 @@ func exportBackupSnapshot(conn *gorm.DB) (*model.DBDump, error) {
 			}
 		}
 	}
+	if hasGeminiProtocols(d) {
+		d.Version = dbDumpGeminiVersion
+	}
 	return d, nil
+}
+
+func hasGeminiProtocols(d *model.DBDump) bool {
+	for _, channel := range d.Channels {
+		if channel.AllowedProtocols&model.ProtocolGeminiContents != 0 {
+			return true
+		}
+	}
+	for _, grant := range d.ChannelGrants {
+		if grant.Protocols&model.ProtocolGeminiContents != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func DBImportIncremental(ctx context.Context, dump *model.DBDump) (*model.DBImportResult, error) {
@@ -351,6 +369,9 @@ func validateBackupFeatureFields(dump *model.DBDump) error {
 	hasResponsesHistory := dump.Product == dumpProduct && dump.Version >= 1002
 	hasModelOnlyHeaders := dump.Product == dumpProduct && dump.Version >= 1003
 	hasExtendedCooldowns := dump.Product == dumpProduct && dump.Version >= dbDumpCooldownVersion
+	if (dump.Product != dumpProduct || dump.Version < dbDumpGeminiVersion) && hasGeminiProtocols(dump) {
+		return fmt.Errorf("backup version %d cannot contain Gemini protocol bits", dump.Version)
+	}
 	if hasRulesAndCategories && dump.HasExplicitNullCooldownRules() {
 		return fmt.Errorf("cooldown_rules cannot be null")
 	}

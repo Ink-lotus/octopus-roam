@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -141,6 +142,36 @@ func TestUpstreamFailureHTTPDirections(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestGeminiFailureKeepsTargetIdentityAndRetryQuery(t *testing.T) {
+	const realModel = "family/models/name:variant"
+	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.EscapedPath() != "/proxy/models/edge/v1/v1beta/models/"+url.PathEscape(realModel)+":generateContent" || r.URL.RawQuery != "tenant=selected" {
+			t.Errorf("wrong Gemini target: %s", r.URL.RequestURI())
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusTooManyRequests)
+		io.WriteString(w, `{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"fixture quota"}}`)
+	}))
+	defer mock.Close()
+	channel := model.Channel{ID: 301, ChannelConfig: model.ChannelConfig{BaseURL: mock.URL + "/proxy/models/edge/v1/v1beta?tenant=selected", AllowedProtocols: model.ProtocolGeminiContents}}
+	outbound, _, _, err := buildOutbound(channel, model.ChannelGrant{Protocols: model.ProtocolGeminiContents}, model.ChannelKey{ChannelKeyConfig: model.ChannelKeyConfig{Key: "fixture"}}, model.ProtocolOpenAIChatCompletion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := &httpclient.Request{Method: http.MethodPost, Headers: http.Header{"Content-Type": {"application/json"}},
+		Query: url.Values{"trace": {"original"}}, Body: []byte(`{"model":"family/models/name:variant","messages":[{"role":"user","content":"ping"}]}`)}
+	ctx := withCooldownAttempt(t.Context(), CooldownToken{channelID: 301, keyID: 12, generation: 7, modelName: realModel})
+	result, sent, err := sendConverted(ctx, llm.APIFormatOpenAIChatCompletion, raw, channel, outbound, false)
+	defer finishUpstreamFailureResponse(result)
+	failure, ok := UpstreamFailureFromError(err)
+	if !sent || !ok || !failure.eligible() || failure.UpstreamModel != realModel || failure.Protocol != model.ProtocolGeminiContents || failure.Type != "RESOURCE_EXHAUSTED" || failure.Code != "429" || failure.HTTPStatus != 429 {
+		t.Fatalf("lost upstream error identity: %+v", failure)
+	}
+	if raw.Query.Get("trace") != "original" {
+		t.Error("a failed Gemini attempt removed the client's query for the next target")
 	}
 }
 

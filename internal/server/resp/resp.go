@@ -4,6 +4,8 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/looplj/axonhub/llm"
+	"github.com/looplj/axonhub/llm/transformer/gemini"
 )
 
 type ResponseStruct struct {
@@ -25,4 +27,12 @@ func Error(c *gin.Context, code int, err string) {
 		Code:    code,
 		Message: err,
 	})
+}
+
+func GeminiError(c *gin.Context, code int, message string) {
+	e := gemini.NewInboundTransformer().TransformError(c.Request.Context(), &llm.ResponseError{
+		StatusCode: code, Detail: llm.ErrorDetail{Message: message},
+	})
+	c.Data(e.StatusCode, "application/json", e.Body)
+	c.Abort()
 }

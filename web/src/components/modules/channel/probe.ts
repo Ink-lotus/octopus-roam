@@ -7,7 +7,7 @@ import { grantKey, toChannelConfig, type ChannelFormState } from './state';
 export type ModelProbe = ReturnType<typeof useModelProbe>;
 
 // useModelProbe 按凭据探测上游模型列表, 供模型页与凭据页共用。
-// 两侧并发探测与协议位判定都在后端完成, 此处只负责转圈状态, 结果并入表单和结果提示。
+// 后端并发探测启用的协议族。这里维护加载状态，合并模型授权并提示结果。
 export function useModelProbe(state: ChannelFormState, setState: Dispatch<SetStateAction<ChannelFormState>>) {
     const t = useTranslations('channel.form');
     const fetchModel = useFetchModel();

@@ -25,6 +25,7 @@ var errStreamStartupLimit = errors.New("upstream stream startup buffer limit exc
 // its optional delivery/finalization capabilities. No adapter hides them.
 func readStreamStartup(ctx context.Context, format llm.APIFormat, events streams.Stream[*httpclient.StreamEvent]) (*upstreamResponse, error) {
 	var buffered []*httpclient.StreamEvent
+	var geminiState geminiStreamState
 	bufferedBytes := 0
 	fail := func(err error) (*upstreamResponse, error) {
 		events.Close()
@@ -36,6 +37,10 @@ func readStreamStartup(ctx context.Context, format llm.APIFormat, events streams
 		}
 		if !events.Next() {
 			err := events.Err()
+			if err == nil && geminiState.complete() && len(buffered) > 0 {
+				return &upstreamResponse{events: events, first: buffered[0], buffered: buffered[1:],
+					sourceComplete: true, last: len(buffered) == 1, geminiState: geminiState}, nil
+			}
 			if err == nil {
 				if len(buffered) == 0 {
 					err = errors.New("upstream stream ended before first event")
@@ -52,7 +57,7 @@ func readStreamStartup(ctx context.Context, format llm.APIFormat, events streams
 		if event == nil || len(event.Data) == 0 {
 			continue
 		}
-		last, err := inspectStreamEvent(format, event)
+		last, err := geminiState.inspect(format, event)
 		if err != nil {
 			return fail(fmt.Errorf("%w: %s", err, event.Data))
 		}
@@ -72,7 +77,7 @@ func readStreamStartup(ctx context.Context, format llm.APIFormat, events streams
 		buffered[0] = nil
 		return &upstreamResponse{
 			events: events, first: first, last: last && len(buffered) == 1,
-			buffered: buffered[1:], sourceComplete: last,
+			buffered: buffered[1:], sourceComplete: last, geminiState: geminiState,
 		}, nil
 	}
 }
@@ -95,6 +100,22 @@ func isStreamStartupEvent(format llm.APIFormat, event *httpclient.StreamEvent) b
 		return false
 	}
 	switch format {
+	case llm.APIFormatGeminiContents:
+		if !onlyStartupFields(parsed, "responseId", "modelVersion", "createTime", "usageMetadata", "promptFeedback", "candidates") {
+			return false
+		}
+		for _, candidate := range parsed.Get("candidates").Array() {
+			if !onlyStartupFields(candidate, "index", "content", "finishReason", "finishMessage", "safetyRatings") ||
+				!onlyStartupFields(candidate.Get("content"), "role", "parts") {
+				return false
+			}
+			for _, part := range candidate.Get("content.parts").Array() {
+				if !onlyStartupFields(part, "thought") {
+					return false
+				}
+			}
+		}
+		return true
 	case llm.APIFormatOpenAIChatCompletion:
 		if event.Type != "" && event.Type != "message" && event.Type != "chat.completion.chunk" {
 			return false

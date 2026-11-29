@@ -15,10 +15,10 @@ import { IconButton } from '@/components/common/IconButton';
 import type { ModelProbe } from './probe';
 import { grantKey, normalizeAllowedProtocols, type ChannelFormState } from './state';
 
-// GrantCells 渲染一行右侧固定的四格: chat, response, message 三个协议勾选和一个删除。
+// GrantCells 渲染一行右侧的协议勾选和删除操作。
 // 表头, 模型行, 凭据子行的差别只是这一行覆盖的 (模型 × 凭据) 范围与删除动作, 勾选,
 // 三态和写入是同一套逻辑, 故三级共用此段, 列宽与对齐也因此天然一致。
-// 三个协议列固定, 凭据作为模型的子行, 故列数不随凭据数变化。
+// 凭据作为模型的子行，列数不随凭据数变化。
 function GrantCells({ state, setState, models, keyNames, remove, icon: Icon, tip }: {
     state: ChannelFormState;
     setState: (next: ChannelFormState) => void;
@@ -30,7 +30,7 @@ function GrantCells({ state, setState, models, keyNames, remove, icon: Icon, tip
 }) {
     const allowedProtocols = normalizeAllowedProtocols(state.allowed_protocols);
     // cell 渲染一个协议格: 覆盖范围内全部组合都开为 true, 全关为 false, 其余为半选。
-    const cell = (bit: number) => {
+    const cell = (bit: number, label: string) => {
         let on = 0;
         for (const modelName of models) {
             for (const keyName of keyNames) {
@@ -43,6 +43,7 @@ function GrantCells({ state, setState, models, keyNames, remove, icon: Icon, tip
         return (
             <span className="w-7 flex justify-center">
                 <Checkbox
+                    aria-label={label}
                     checked={value}
                     disabled={total === 0 || !enabled}
                     onCheckedChange={() => {
@@ -67,9 +68,10 @@ function GrantCells({ state, setState, models, keyNames, remove, icon: Icon, tip
 
     return (
         <>
-            {cell(Protocol.OpenAIChatCompletion)}
-            {cell(Protocol.OpenAIResponse)}
-            {cell(Protocol.AnthropicMessage)}
+            {cell(Protocol.OpenAIChatCompletion, 'OpenAI Chat')}
+            {cell(Protocol.OpenAIResponse, 'OpenAI Responses')}
+            {cell(Protocol.AnthropicMessage, 'Anthropic Messages')}
+            {cell(Protocol.GeminiContents, 'Gemini')}
             <span className="w-7 flex justify-center">
                 {remove && (
                     <IconButton
@@ -128,7 +130,7 @@ export function FormGrants({ state, setState, modelProbe }: {
             protocols |= (state.grants.get(grantKey(modelName, activeKey)) ?? 0) & allowedProtocols;
         }
         if (protocols === 0) {
-            for (const bit of [Protocol.OpenAIResponse, Protocol.AnthropicMessage, Protocol.OpenAIChatCompletion]) {
+            for (const bit of [Protocol.OpenAIResponse, Protocol.AnthropicMessage, Protocol.OpenAIChatCompletion, Protocol.GeminiContents]) {
                 if (allowedProtocols & bit) {
                     protocols = bit;
                     break;
@@ -184,8 +186,7 @@ export function FormGrants({ state, setState, modelProbe }: {
             </div>
 
             <div className="flex-1 min-h-0 flex flex-col rounded-xl border border-border overflow-hidden">
-                {/* 展开折叠在最左, 与下面模型行的箭头同侧; 协议标签, 三个批量勾选和清空靠右成组。
-                    标签用 ml-auto 顶到右侧, 紧挨复选框, 才能读作这三列的表头。 */}
+                {/* 展开按钮与模型行的箭头对齐，右侧的协议标签和批量勾选框与各协议列对齐。 */}
                 <div className="flex items-center gap-1 px-3 py-2 border-b border-border bg-muted/30 shrink-0">
                     {/* 全部展开与全部折叠共用一个按钮: 已全展开时折叠, 否则展开全部。 */}
                     <IconButton
@@ -197,7 +198,7 @@ export function FormGrants({ state, setState, modelProbe }: {
                         {allExpanded ? <ChevronsDownUp className="size-3.5" /> : <ChevronsUpDown className="size-3.5" />}
                     </IconButton>
                     <span className="ml-auto min-w-0 truncate text-xs text-muted-foreground">
-                        chat / response / message
+                        Chat / Responses / Messages / Gemini
                     </span>
                     {/* 表头覆盖全部模型全部凭据, 故勾选即批量, 删除即清空全部模型及其授权。 */}
                     <GrantCells

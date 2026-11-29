@@ -268,7 +268,7 @@ func TestResponsesHistoryPassthroughAfterOverrides(t *testing.T) {
 		StripResponsesHistory: true,
 		ParamOverride:         `{"previous_response_id":"override_should_be_removed","include":["reasoning.encrypted_content"],"input":[{"type":"item_reference","id":"override_ref"},` + responsesHistoryAgentItem + `]}`,
 	}}
-	request, err := buildPassthroughRequest(llm.APIFormatOpenAIResponse, raw, channel, outbound, "gpt-5")
+	request, err := buildPassthroughRequest(llm.APIFormatOpenAIResponse, raw, channel, outbound, "gpt-5", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,7 +283,7 @@ func TestResponsesHistoryPassthroughAfterOverrides(t *testing.T) {
 		t.Fatal("cleanup changed the original inbound request")
 	}
 	// A later attempt with cleanup disabled must still receive the full input.
-	next, err := buildPassthroughRequest(llm.APIFormatOpenAIResponse, raw, model.Channel{}, outbound, "gpt-5")
+	next, err := buildPassthroughRequest(llm.APIFormatOpenAIResponse, raw, model.Channel{}, outbound, "gpt-5", false)
 	if err != nil {
 		t.Fatal(err)
 	}

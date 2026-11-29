@@ -2,6 +2,7 @@ package model
 
 import (
 	"cmp"
+	"errors"
 	"net/url"
 	"path"
 	"strings"
@@ -54,6 +55,17 @@ func (c ChannelConfig) Endpoint(protocol Protocol) (string, string) {
 
 // ModelsURL 从选中协议的原始端点找同级模型列表；chat/completions 要回退两级。
 func (c ChannelConfig) ModelsURL(protocol Protocol) string {
+	if protocol == ProtocolGeminiContents {
+		base, query, err := c.GeminiBaseURL()
+		if err != nil {
+			return ""
+		}
+		address := base + "/models"
+		if len(query) > 0 {
+			address += "?" + query.Encode()
+		}
+		return address
+	}
 	endpoint := c.protocolPath(protocol)
 	pathname, _, _ := strings.Cut(endpoint, "?")
 	parent := path.Dir(strings.TrimRight(pathname, "/"))
@@ -65,6 +77,26 @@ func (c ChannelConfig) ModelsURL(protocol Protocol) string {
 	}
 	base, modelsPath := c.endpointParts(endpoint, strings.TrimRight(parent, "/")+"/models")
 	return strings.TrimRight(base, "/") + modelsPath
+}
+
+// GeminiBaseURL supplies the same versioned prefix to model discovery and generation.
+func (c ChannelConfig) GeminiBaseURL() (string, url.Values, error) {
+	base, err := url.Parse(strings.TrimSpace(c.BaseURL))
+	if err != nil || (base.Scheme != "http" && base.Scheme != "https") || base.Host == "" {
+		return "", nil, errors.New("invalid Gemini base URL")
+	}
+	query, err := url.ParseQuery(base.RawQuery)
+	if err != nil {
+		return "", nil, errors.New("invalid Gemini base URL query")
+	}
+	query.Del("key")
+	query.Del("alt")
+	base.RawQuery, base.ForceQuery, base.Fragment, base.RawFragment = "", false, "", ""
+	address := strings.TrimRight(base.String(), "/")
+	if !strings.HasSuffix(address, "/v1beta") && !strings.HasSuffix(address, "/v1") {
+		address += "/v1beta"
+	}
+	return address, query, nil
 }
 
 func (c ChannelConfig) endpointParts(endpoint, requestPath string) (string, string) {

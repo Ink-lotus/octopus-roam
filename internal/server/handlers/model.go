@@ -54,7 +54,7 @@ func init() {
 		)
 }
 
-func getModelList(c *gin.Context) {
+func visibleModels(c *gin.Context) []string {
 	models := op.GroupListModel()
 	if allowed, ok := c.Get("supported_models"); ok {
 		if names, _ := allowed.([]string); len(names) > 0 {
@@ -63,7 +63,20 @@ func getModelList(c *gin.Context) {
 			})
 		}
 	}
+	return models
+}
 
+func getGeminiModelList(c *gin.Context) {
+	models := make([]gin.H, 0)
+	for _, name := range visibleModels(c) {
+		models = append(models, gin.H{"name": "models/" + name, "displayName": name,
+			"supportedGenerationMethods": []string{"generateContent", "streamGenerateContent"}})
+	}
+	c.JSON(http.StatusOK, gin.H{"models": models})
+}
+
+func getModelList(c *gin.Context) {
+	models := visibleModels(c)
 	if c.GetHeader("x-api-key") != "" {
 		var anthropicModels []model.AnthropicModel
 		for _, m := range models {

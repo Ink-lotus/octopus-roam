@@ -386,23 +386,8 @@ func fetchModel(c *gin.Context) {
 		resp.Error(c, status, err.Error())
 		return
 	}
-	openAIEnabled := target.AllowedProtocols&(model.ProtocolOpenAIChatCompletion|model.ProtocolOpenAIResponse) != 0
-
-	anthropicEnabled := target.AllowedProtocols&model.ProtocolAnthropicMessage != 0
-	openAISuccess := openAIEnabled && probe.OpenAIError == ""
-	anthropicSuccess := anthropicEnabled && probe.AnthropicError == ""
-	if (openAIEnabled || anthropicEnabled) && !openAISuccess && !anthropicSuccess {
-		message := ""
-		if openAIEnabled {
-			message = fmt.Sprintf("openai: %s", probe.OpenAIError)
-		}
-		if anthropicEnabled {
-			if message != "" {
-				message += "; "
-			}
-			message += fmt.Sprintf("anthropic: %s", probe.AnthropicError)
-		}
-		resp.Error(c, http.StatusBadGateway, message)
+	if failed, messages := probe.FailedProtocols(target.AllowedProtocols); failed == target.AllowedProtocols {
+		resp.Error(c, http.StatusBadGateway, strings.Join(messages, "; "))
 		return
 	}
 	resp.Success(c, probe.Models)

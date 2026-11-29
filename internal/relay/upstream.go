@@ -18,8 +18,6 @@ import (
 	"github.com/looplj/axonhub/llm/pipeline"
 	"github.com/looplj/axonhub/llm/streams"
 	"github.com/looplj/axonhub/llm/transformer"
-	"github.com/looplj/axonhub/llm/transformer/anthropic"
-	"github.com/looplj/axonhub/llm/transformer/openai"
 	"github.com/looplj/axonhub/llm/transformer/openai/responses"
 )
 
@@ -27,6 +25,7 @@ import (
 // 透传响应保留上游响应头; 跨协议响应由客户端协议决定响应头。失败以 error 返回,
 // 仅在真实源需要异步结算时额外携带已关闭源的 finalize, 不携带可写出的响应。
 type upstreamResponse struct {
+	geminiState    geminiStreamState
 	body           []byte                                  // 非流式响应的完整正文。
 	header         http.Header                             // 同协议透传时需要原样返回的上游响应头。
 	events         streams.Stream[*httpclient.StreamEvent] // 原始流及其可选能力; 先重放 buffered 再继续读取。
@@ -107,7 +106,7 @@ func trackUpstreamRoundTrip(client *http.Client, failure *upstreamFailureCapture
 // sendPassthrough 以同协议透传方式请求上游, 取得的响应无需转换即可回给客户端。
 // 第二个返回值说明本轮是否真的向上游发出了请求, 供调用方判定该失败是否消耗成员的尝试次数。
 func sendPassthrough(ctx context.Context, format llm.APIFormat, raw *httpclient.Request, channel model.Channel, outbound transformer.Outbound, streaming bool, modelName string) (*upstreamResponse, bool, error) {
-	request, err := buildPassthroughRequest(format, raw, channel, outbound, modelName)
+	request, err := buildPassthroughRequest(format, raw, channel, outbound, modelName, streaming)
 	if err != nil {
 		return nil, false, err
 	}
@@ -116,9 +115,12 @@ func sendPassthrough(ctx context.Context, format llm.APIFormat, raw *httpclient.
 		return nil, false, err
 	}
 	// 传输层上报必须在发起之前装好, 其后的失败一律算已发出。
-	failureCapture := newUpstreamFailureCapture(ctx, channel.ID, format, upstreamRequestModel(request))
+	failureCapture := newUpstreamFailureCapture(ctx, channel.ID, format, modelName)
 	httpClient, sent := trackUpstreamRoundTrip(httpClient, failureCapture)
 
+	if format == llm.APIFormatGeminiContents {
+		httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	}
 	if streaming {
 		// 流式响应返回后仍在读上游连接, 归还入口随响应交给消费方; 取不到响应时就地归还。
 		result, err := sendPassthroughStream(ctx, format, request, httpClient, failureCapture)
@@ -213,11 +215,12 @@ type conversionMiddleware struct {
 // terminal events. EOF without a protocol terminator is an upstream failure.
 type validatedStream struct {
 	streams.Stream[*httpclient.StreamEvent]
-	format    llm.APIFormat
-	complete  bool
-	err       error
-	closeOnce sync.Once
-	closeErr  error
+	geminiState geminiStreamState
+	format      llm.APIFormat
+	complete    bool
+	err         error
+	closeOnce   sync.Once
+	closeErr    error
 }
 
 func (s *validatedStream) Next() bool {
@@ -226,12 +229,16 @@ func (s *validatedStream) Next() bool {
 	}
 	if !s.Stream.Next() {
 		s.err = s.Stream.Err()
+		if s.err == nil && s.geminiState.complete() {
+			s.complete = true
+			return false
+		}
 		if s.err == nil {
 			s.err = io.ErrUnexpectedEOF
 		}
 		return false
 	}
-	last, err := inspectStreamEvent(s.format, s.Stream.Current())
+	last, err := s.geminiState.inspect(s.format, s.Stream.Current())
 	s.err = err
 	s.complete = last && err == nil
 	return err == nil
@@ -517,15 +524,7 @@ func (m *conversionMiddleware) OnOutboundLlmResponse(_ context.Context, response
 // 第二个返回值说明本轮是否真的向上游发出了请求; 转换与渠道参数应用都发生在 pipeline 内部,
 // 故只能由传输层上报, 不能按 pipeline 是否返回错误判断。
 func sendConverted(ctx context.Context, format llm.APIFormat, raw *httpclient.Request, channel model.Channel, outbound transformer.Outbound, streaming bool) (*upstreamResponse, bool, error) {
-	var inbound transformer.Inbound
-	switch format {
-	case llm.APIFormatOpenAIResponse:
-		inbound = responses.NewInboundTransformer()
-	case llm.APIFormatAnthropicMessage:
-		inbound = anthropic.NewInboundTransformer()
-	default:
-		inbound = openai.NewInboundTransformer()
-	}
+	inbound, _ := inboundForFormat(format)
 
 	httpClient, closeIdle, err := resolveUpstreamClient(channel, ctx)
 	if err != nil {
@@ -580,19 +579,20 @@ func sendConverted(ctx context.Context, format llm.APIFormat, raw *httpclient.Re
 	// provider completion. Its original buffer owns the startup budget; do not
 	// apply a second budget to larger representations of those same events.
 	events := result.EventStream
+	var geminiState geminiStreamState
 	for events.Next() {
 		event := events.Current()
 		if event == nil || len(event.Data) == 0 {
 			continue
 		}
-		last, err := inspectStreamEvent(format, event)
+		last, err := geminiState.inspect(format, event)
 		if err != nil {
 			events.Close()
 			return middleware.failedResponse(), sent.Load(), failureCapture.wrap(fmt.Errorf("%w: %s", err, event.Data))
 		}
 		committed = true
 		return &upstreamResponse{events: events, first: cloneStartupEvent(event), last: last,
-			closeIdle: closeIdle, terminal: middleware.terminal, converted: middleware,
+			closeIdle: closeIdle, terminal: middleware.terminal, converted: middleware, geminiState: geminiState,
 			sourceComplete: middleware.terminal.complete, usage: middleware.observedUsage(), failure: failureCapture}, sent.Load(), nil
 	}
 	err = events.Err()

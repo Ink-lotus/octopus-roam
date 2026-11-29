@@ -139,6 +139,7 @@ function ChannelFormFields({ channel, onBack, onFilterEditorOpenChange }: {
             ...state,
             ...baseURLFields(preset.base_url),
             dialect: preset.dialect,
+            allowed_protocols: preset.allowed_protocols ?? emptyFormState.allowed_protocols,
             openai_chat_completion_path: preset.openai_chat_completion_path,
             openai_response_path: preset.openai_response_path,
             anthropic_message_path: preset.anthropic_message_path,
@@ -244,6 +245,7 @@ function ChannelFormFields({ channel, onBack, onFilterEditorOpenChange }: {
                                 ['openai_chat_completion_path', 'OpenAI Chat', Protocol.OpenAIChatCompletion],
                                 ['openai_response_path', 'OpenAI Responses', Protocol.OpenAIResponse],
                                 ['anthropic_message_path', 'Anthropic Messages', Protocol.AnthropicMessage],
+                                ['gemini', 'Gemini', Protocol.GeminiContents],
                             ] as const).map(([field, label, bit]) => (
                                 <div key={field} className="flex items-center justify-between gap-3">
                                     <div className="min-w-0 space-y-1">

@@ -22,10 +22,11 @@ import (
 // User-Agent 自 AxonHub v0.13.8 起被库列入不透传名单, 故在合并后显式补回客户端 UA。
 // 地址与认证取自出站转换器对一个占位请求的转换结果, 使透传与跨协议转换共用同一套地址拼接, 避免两处规则分歧;
 // openai 与 anthropic 出站转换器会校验模型名非空, 故占位请求必须带本轮真实的上游模型名。
-func buildPassthroughRequest(format llm.APIFormat, raw *httpclient.Request, channel model.Channel, outbound transformer.Outbound, modelName string) (*httpclient.Request, error) {
+func buildPassthroughRequest(format llm.APIFormat, raw *httpclient.Request, channel model.Channel, outbound transformer.Outbound, modelName string, streaming bool) (*httpclient.Request, error) {
 	probeText := "probe"
 	probe, err := outbound.TransformRequest(context.Background(), &llm.Request{
 		Model:    modelName,
+		Stream:   &streaming,
 		Messages: []llm.Message{{Role: "user", Content: llm.MessageContent{Content: &probeText}}},
 	})
 	if err != nil {
@@ -39,12 +40,14 @@ func buildPassthroughRequest(format llm.APIFormat, raw *httpclient.Request, chan
 	}
 
 	request := httpclient.MergeInboundRequest(&httpclient.Request{
-		Method:    raw.Method,
-		URL:       probe.URL,
-		Headers:   http.Header{"Content-Type": []string{contentType}},
-		Body:      raw.Body,
-		Auth:      probe.Auth,
-		APIFormat: format.String(),
+		Method:                raw.Method,
+		URL:                   probe.URL,
+		Query:                 probe.Query,
+		SkipInboundQueryMerge: probe.SkipInboundQueryMerge,
+		Headers:               http.Header{"Content-Type": []string{contentType}},
+		Body:                  raw.Body,
+		Auth:                  probe.Auth,
+		APIFormat:             format.String(),
 	}, raw)
 
 	// AxonHub v0.13.8 起 User-Agent 被库列入不透传名单, 显式补回客户端 UA(见 preserveClientUserAgent)。

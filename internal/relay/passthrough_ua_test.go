@@ -46,7 +46,7 @@ func TestBuildPassthroughRequest_PreservesClientUserAgent(t *testing.T) {
 		},
 	}
 
-	request, err := buildPassthroughRequest(llm.APIFormatOpenAIChatCompletion, raw, channel, outbound, "gpt-4o")
+	request, err := buildPassthroughRequest(llm.APIFormatOpenAIChatCompletion, raw, channel, outbound, "gpt-4o", false)
 	if err != nil {
 		t.Fatalf("buildPassthroughRequest: %v", err)
 	}
@@ -80,7 +80,7 @@ func TestBuildPassthroughRequest_NoClientUserAgent(t *testing.T) {
 		Body:    []byte(`{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}]}`),
 	}
 
-	request, err := buildPassthroughRequest(llm.APIFormatOpenAIChatCompletion, raw, model.Channel{}, outbound, "gpt-4o")
+	request, err := buildPassthroughRequest(llm.APIFormatOpenAIChatCompletion, raw, model.Channel{}, outbound, "gpt-4o", false)
 	if err != nil {
 		t.Fatalf("buildPassthroughRequest: %v", err)
 	}

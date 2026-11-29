@@ -68,7 +68,7 @@ func TestBackupIntegrityInputAndConflictMatrix(t *testing.T) {
 		{"C05-key-name", ErrBackupConflict, func(d *model.DBDump) { d.ChannelKeys[0].ID = 2; d.ChannelGrants[0].ChannelKeyID = 2 }},
 		{"credential-change", ErrBackupConflict, func(d *model.DBDump) { d.ChannelKeys[0].Key = "forbidden-new-secret" }},
 		{"model-change", ErrBackupConflict, func(d *model.DBDump) { d.ChannelModels[0].Name = "different-model" }},
-		{"protocol-change", ErrBackupConflict, func(d *model.DBDump) { d.ChannelGrants[0].Protocols = model.ProtocolAll }},
+		{"protocol-change", ErrBackupConflict, func(d *model.DBDump) { d.ChannelGrants[0].Protocols = model.ProtocolLegacy }},
 		{"api-credential", ErrBackupConflict, func(d *model.DBDump) { d.APIKeys[0].APIKey = "forbidden-new-secret" }},
 		{"webhook-body", ErrBackupConflict, func(d *model.DBDump) { d.WebhookEndpoints[0].BodyTemplate = `{"secret":"forbidden-new-secret"}` }},
 		{"duplicate-primary", ErrBackupInput, func(d *model.DBDump) { d.ChannelKeys = append(d.ChannelKeys, d.ChannelKeys[0]) }},

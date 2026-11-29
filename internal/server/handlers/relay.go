@@ -10,6 +10,11 @@ import (
 )
 
 func init() {
+	router.NewGroupRouter("/v1beta").
+		Use(middleware.GeminiAPIKeyAuth()).
+		AddRoute(router.NewRoute("/models", http.MethodGet).Handle(getGeminiModelList)).
+		AddRoute(router.NewRoute("/models/*resource", http.MethodPost).Handle(relay.Forward(llm.APIFormatGeminiContents)))
+
 	router.NewGroupRouter("/v1").
 		Use(middleware.APIKeyAuth()).
 		AddRoute(

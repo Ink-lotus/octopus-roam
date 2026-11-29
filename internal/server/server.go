@@ -25,6 +25,7 @@ func Start() error {
 	}
 
 	r := gin.New()
+	r.Use(middleware.GeminiCredentials())
 	r.Use(middleware.Recovery())
 
 	if conf.IsDebug() {

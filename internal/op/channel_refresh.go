@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -28,7 +29,7 @@ var ErrInvalidChannelAllowedProtocols = errors.New("invalid channel allowed prot
 var ErrChannelRefreshStale = errors.New("channel changed while refresh was in progress")
 var ErrChannelRefreshInProgress = errors.New("channel refresh already in progress")
 
-// 每个 Key 的两侧探测和全部分页共用期限，避免慢响应长期占用刷新任务。
+// 每个 Key 的所有协议探测和分页共用期限，避免慢响应长期占用刷新任务。
 const channelModelProbeTimeout = 30 * time.Second
 
 var channelModelRefreshLockState = struct {
@@ -101,8 +102,8 @@ func (g *channelRefreshEnabledGuard) RoundTrip(req *http.Request) (*http.Respons
 	return g.next.RoundTrip(req)
 }
 
-// ChannelFetchModels 探测一份凭据可用的 OpenAI 与 Anthropic 模型, 并应用渠道和全局过滤。
-// 单侧失败是单协议上游的正常情况; 两侧错误由调用方按 Key 汇总处理。
+// ChannelFetchModels 按启用的协议探测一份凭据可用的模型，再应用渠道和全局过滤。
+// 各协议的错误由调用方按 Key 汇总处理。
 func ChannelFetchModels(ctx context.Context, target model.ChannelConfig, key string) (model.ChannelModelFetchResult, error) {
 	client, cleanup, err := channelRefreshClient(target)
 	if err != nil {
@@ -151,8 +152,8 @@ func ChannelFetchModelsWithClient(ctx context.Context, target model.ChannelConfi
 		client = http.DefaultClient
 	}
 
-	var openaiModels, anthropicModels []string
-	var openaiErr, anthropicErr error
+	var openaiModels, anthropicModels, geminiModels []string
+	var openaiErr, anthropicErr, geminiErr error
 	var wg sync.WaitGroup
 	openAIAllowed := target.AllowedProtocols & (model.ProtocolOpenAIChatCompletion | model.ProtocolOpenAIResponse)
 	openAIProtocol := model.ProtocolOpenAIResponse
@@ -173,15 +174,20 @@ func ChannelFetchModelsWithClient(ctx context.Context, target model.ChannelConfi
 			anthropicModels, anthropicErr = fetchAnthropicChannelModels(client, ctx, target, key, target.ModelsURL(model.ProtocolAnthropicMessage))
 		}()
 	}
+	if target.AllowedProtocols&model.ProtocolGeminiContents != 0 {
+		wg.Go(func() { geminiModels, geminiErr = fetchGeminiChannelModels(client, ctx, target, key) })
+	}
 	wg.Wait()
 
 	result := model.ChannelModelFetchResult{
 		Models:         make([]model.ChannelFetchModel, 0),
 		OpenAIError:    errorText(openaiErr),
 		AnthropicError: errorText(anthropicErr),
+		GeminiError:    errorText(geminiErr),
 	}
-	protocolsByModel := make(map[string]model.Protocol, len(openaiModels)+len(anthropicModels))
-	order := make([]string, 0, len(openaiModels)+len(anthropicModels))
+	modelCount := len(openaiModels) + len(anthropicModels) + len(geminiModels)
+	protocolsByModel := make(map[string]model.Protocol, modelCount)
+	order := make([]string, 0, modelCount)
 	addModels := func(names []string, protocol model.Protocol) error {
 		for _, name := range names {
 			if channelFilter != nil {
@@ -222,6 +228,11 @@ func ChannelFetchModelsWithClient(ctx context.Context, target model.ChannelConfi
 	}
 	if target.AllowedProtocols&model.ProtocolAnthropicMessage != 0 && anthropicErr == nil {
 		if err := addModels(anthropicModels, model.ProtocolAnthropicMessage); err != nil {
+			return model.ChannelModelFetchResult{}, err
+		}
+	}
+	if geminiErr == nil {
+		if err := addModels(geminiModels, model.ProtocolGeminiContents); err != nil {
 			return model.ChannelModelFetchResult{}, err
 		}
 	}
@@ -327,29 +338,14 @@ func refreshChannelModelsOnce(ctx context.Context, channelID int, options model.
 		if err != nil {
 			return result, err
 		}
-		openAIEnabled := channel.AllowedProtocols&(model.ProtocolOpenAIChatCompletion|model.ProtocolOpenAIResponse) != 0
-		anthropicEnabled := channel.AllowedProtocols&model.ProtocolAnthropicMessage != 0
-		openAIFailed := openAIEnabled && probe.OpenAIError != ""
-		anthropicFailed := anthropicEnabled && probe.AnthropicError != ""
-		openAIHasGrant := false
-		anthropicHasGrant := false
+		failedBits, keyErrors := probe.FailedProtocols(channel.AllowedProtocols)
+		var existingBits model.Protocol
 		for grantKey, grant := range grantSnapshot {
-			if grantKey.keyName != channelKey.Name {
-				continue
+			if grantKey.keyName == channelKey.Name {
+				existingBits |= grant.protocols
 			}
-			protocols := model.EffectiveProtocols(channel.AllowedProtocols, grant.protocols)
-			openAIHasGrant = openAIHasGrant || protocols&(model.ProtocolOpenAIChatCompletion|model.ProtocolOpenAIResponse) != 0
-			anthropicHasGrant = anthropicHasGrant || protocols&model.ProtocolAnthropicMessage != 0
 		}
-		keyFailed := !(openAIEnabled && !openAIFailed || anthropicEnabled && !anthropicFailed) ||
-			openAIFailed && openAIHasGrant || anthropicFailed && anthropicHasGrant
-		keyErrors := make([]string, 0, 2)
-		if openAIFailed {
-			keyErrors = append(keyErrors, "openai: "+probe.OpenAIError)
-		}
-		if anthropicFailed {
-			keyErrors = append(keyErrors, "anthropic: "+probe.AnthropicError)
-		}
+		keyFailed := channel.AllowedProtocols&^failedBits == 0 || existingBits&failedBits != 0
 		keyResult := model.ChannelModelRefreshKeyResult{
 			KeyName:      channelKey.Name,
 			Success:      !keyFailed,
@@ -372,18 +368,16 @@ func refreshChannelModelsOnce(ctx context.Context, channelID int, options model.
 			}
 			grantKey := fetched.Name + "\x00" + channelKey.Name
 			openAIProtocols := fetched.Protocols & (model.ProtocolOpenAIChatCompletion | model.ProtocolOpenAIResponse)
-			anthropicProtocols := fetched.Protocols & model.ProtocolAnthropicMessage
+			nativeProtocols := fetched.Protocols & (model.ProtocolAnthropicMessage | model.ProtocolGeminiContents)
 			if existing, ok := grantSnapshot[channelRefreshGrantKey{modelName: fetched.Name, keyName: channelKey.Name}]; ok {
 				// 每个协议族独立同步: 只有该侧仍返回模型时才保留原有手动位,
 				// 侧别探测没有列出模型时清掉该侧位; 现有授权不自动启用新协议。
 				if openAIProtocols != 0 {
 					openAIProtocols = existing.protocols & (model.ProtocolOpenAIChatCompletion | model.ProtocolOpenAIResponse)
 				}
-				if anthropicProtocols != 0 {
-					anthropicProtocols = existing.protocols & model.ProtocolAnthropicMessage
-				}
+				nativeProtocols &= existing.protocols
 			}
-			protocols := openAIProtocols | anthropicProtocols
+			protocols := openAIProtocols | nativeProtocols
 			if protocols == 0 {
 				continue
 			}
@@ -790,6 +784,69 @@ func fetchAnthropicChannelModels(httpClient *http.Client, ctx context.Context, t
 	return allModels, nil
 }
 
+type geminiModelList struct {
+	Models *[]struct {
+		Name    string   `json:"name"`
+		Methods []string `json:"supportedGenerationMethods"`
+	} `json:"models"`
+	NextPageToken string `json:"nextPageToken"`
+}
+
+func fetchGeminiChannelModels(client *http.Client, ctx context.Context, target model.ChannelConfig, key string) ([]string, error) {
+	address := target.ModelsURL(model.ProtocolGeminiContents)
+	if address == "" {
+		return nil, errors.New("invalid Gemini model list URL")
+	}
+	probeClient := *client
+	probeClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	var models []string
+	var page string
+	seen := make(map[string]bool)
+	for {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+		if err != nil {
+			return nil, err
+		}
+		query := req.URL.Query()
+		query.Del("pageToken")
+		if page != "" {
+			query.Set("pageToken", page)
+		}
+		req.URL.RawQuery = query.Encode()
+		for _, header := range target.CustomHeader {
+			if header.HeaderKey != "" {
+				req.Header.Set(header.HeaderKey, header.HeaderValue)
+			}
+		}
+		req.Header.Set("x-goog-api-key", key)
+		response, err := probeClient.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		result, err := decodeChannelModelList[geminiModelList](response)
+		if err != nil {
+			return nil, err
+		}
+		for _, entry := range *result.Models {
+			name := strings.TrimPrefix(strings.TrimSpace(entry.Name), "models/")
+			if name == "" {
+				return nil, errors.New("invalid Gemini model name")
+			}
+			if slices.Contains(entry.Methods, "generateContent") {
+				models = append(models, name)
+			}
+		}
+		page = result.NextPageToken
+		if page == "" {
+			return models, nil
+		}
+		if seen[page] {
+			return nil, errors.New("Gemini model pagination repeated nextPageToken")
+		}
+		seen[page] = true
+	}
+}
+
 func decodeChannelModelList[T any](response *http.Response) (T, error) {
 	defer response.Body.Close()
 	var result T
@@ -814,19 +871,28 @@ func decodeChannelModelList[T any](response *http.Response) (T, error) {
 	if err := json.Unmarshal(raw, &envelope); err != nil {
 		return result, fmt.Errorf("invalid upstream model list: %w", err)
 	}
-	if envelope.Data == nil || (len(envelope.Error) > 0 && string(envelope.Error) != "null") {
-		return result, fmt.Errorf("invalid upstream model list: expected data array without error")
-	}
-	for _, entry := range *envelope.Data {
-		if strings.TrimSpace(entry.ID) == "" {
-			return result, fmt.Errorf("invalid upstream model list: model id is empty")
-		}
+	if len(envelope.Error) > 0 && string(envelope.Error) != "null" {
+		return result, errors.New("invalid upstream model list: upstream returned an error")
 	}
 	if err := decoder.Decode(new(json.RawMessage)); err != io.EOF {
 		return result, fmt.Errorf("invalid upstream model list: trailing content")
 	}
 	if err := json.Unmarshal(raw, &result); err != nil {
 		return result, err
+	}
+	if google, ok := any(result).(geminiModelList); ok {
+		if google.Models == nil {
+			return result, errors.New("invalid upstream model list: expected models array")
+		}
+	} else {
+		if envelope.Data == nil {
+			return result, errors.New("invalid upstream model list: expected data array without error")
+		}
+		for _, entry := range *envelope.Data {
+			if strings.TrimSpace(entry.ID) == "" {
+				return result, errors.New("invalid upstream model list: model id is empty")
+			}
+		}
 	}
 	return result, nil
 }

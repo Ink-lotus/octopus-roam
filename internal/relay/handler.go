@@ -13,33 +13,35 @@ import (
 
 	"github.com/Ink-lotus/octopus-roam/internal/model"
 	"github.com/Ink-lotus/octopus-roam/internal/op"
+	"github.com/Ink-lotus/octopus-roam/internal/server/resp"
 	"github.com/gin-contrib/sse"
 	"github.com/gin-gonic/gin"
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/httpclient"
 	"github.com/looplj/axonhub/llm/transformer"
 	"github.com/looplj/axonhub/llm/transformer/anthropic"
+	"github.com/looplj/axonhub/llm/transformer/gemini"
 	"github.com/looplj/axonhub/llm/transformer/openai"
 	"github.com/looplj/axonhub/llm/transformer/openai/responses"
 	"github.com/tidwall/sjson"
 )
 
-// Forward 按客户端协议承载一个请求的完整转发过程: 解析请求, 定位分组, 循环选目标请求上游, 直至提交响应或请求结束。
-func Forward(format llm.APIFormat) gin.HandlerFunc {
-	// 客户端协议同时定出入站转换器和请求协议位: 后者随请求状态推给界面, 也是每轮选择上游协议的首选。
-	var inbound transformer.Inbound
-	requestProtocol := model.ProtocolOpenAIChatCompletion
+func inboundForFormat(format llm.APIFormat) (transformer.Inbound, model.Protocol) {
 	switch format {
 	case llm.APIFormatOpenAIResponse:
-		inbound = responses.NewInboundTransformer()
-		requestProtocol = model.ProtocolOpenAIResponse
+		return responses.NewInboundTransformer(), model.ProtocolOpenAIResponse
 	case llm.APIFormatAnthropicMessage:
-		inbound = anthropic.NewInboundTransformer()
-		requestProtocol = model.ProtocolAnthropicMessage
+		return anthropic.NewInboundTransformer(), model.ProtocolAnthropicMessage
+	case llm.APIFormatGeminiContents:
+		return geminiInbound{gemini.NewInboundTransformer()}, model.ProtocolGeminiContents
 	default:
-		inbound = openai.NewInboundTransformer()
+		return openai.NewInboundTransformer(), model.ProtocolOpenAIChatCompletion
 	}
+}
 
+// Forward 解析请求，定位分组并按每轮选中的真实目标转发。
+func Forward(format llm.APIFormat) gin.HandlerFunc {
+	inbound, requestProtocol := inboundForFormat(format)
 	return func(c *gin.Context) {
 		// 完整读取客户端请求, 正文先登记到请求状态, 后续每轮直接改写为当前目标请求。
 		raw, err := httpclient.ReadHTTPRequest(c.Request)
@@ -53,7 +55,22 @@ func Forward(format llm.APIFormat) gin.HandlerFunc {
 			Model     string `json:"model"`  // 客户端请求的分组名称。
 			Streaming bool   `json:"stream"` // 客户端是否请求流式响应。
 		}
-		if err := json.Unmarshal(raw.Body, &metadata); err != nil {
+		var action string
+		if format == llm.APIFormatGeminiContents {
+			var ok bool
+			metadata.Model, action, ok = geminiResource(raw.Path)
+			if !ok {
+				resp.GeminiError(c, http.StatusNotFound, "unknown Gemini model action")
+				return
+			}
+			metadata.Streaming = action == "streamGenerateContent"
+			// alt selects the Gemini representation; the chosen upstream owns its query.
+			raw.Query.Del("alt")
+			if !json.Valid(raw.Body) {
+				rejectRequest(c, inbound, errors.New("invalid JSON body"))
+				return
+			}
+		} else if err := json.Unmarshal(raw.Body, &metadata); err != nil {
 			rejectRequest(c, inbound, err)
 			return
 		}
@@ -61,6 +78,10 @@ func Forward(format llm.APIFormat) gin.HandlerFunc {
 		// API Key 限定了模型范围时只放行范围内的模型, 为空表示不限制。
 		if allowed, ok := c.Get("supported_models"); ok {
 			if names, _ := allowed.([]string); len(names) > 0 && !slices.Contains(names, metadata.Model) {
+				if format == llm.APIFormatGeminiContents {
+					resp.GeminiError(c, http.StatusForbidden, "model not supported by this api key")
+					return
+				}
 				rejectRequest(c, inbound, errors.New("model not supported by this api key"))
 				return
 			}
@@ -70,6 +91,10 @@ func Forward(format llm.APIFormat) gin.HandlerFunc {
 		// 分组主键随请求状态一并登记, 界面由此可直接按主键取分组而不必按名称回查。
 		group, err := op.GroupGetByName(metadata.Model)
 		if err != nil {
+			if format == llm.APIFormatGeminiContents {
+				resp.GeminiError(c, http.StatusNotFound, "model not found")
+				return
+			}
 			rejectRequest(c, inbound, errors.New("model not found"))
 			return
 		}
@@ -173,13 +198,6 @@ func Forward(format llm.APIFormat) gin.HandlerFunc {
 			channel := attemptConfig.Channel
 			var cooldownToken CooldownToken
 
-			// 将分组成员配置的真实模型写入本轮上游请求。
-			raw.Body, err = sjson.SetBytes(raw.Body, "model", channelModel.Name)
-			if err != nil {
-				request.markFailed(err, "", nil)
-				rejectRequest(c, inbound, err)
-				return
-			}
 			// OpenAI Chat 流式响应需显式要求上游在末尾附带用量。
 			if metadata.Streaming && format == llm.APIFormatOpenAIChatCompletion {
 				raw.Body, err = sjson.SetBytes(raw.Body, "stream_options.include_usage", true)
@@ -250,7 +268,12 @@ func Forward(format llm.APIFormat) gin.HandlerFunc {
 					probeToken, activeProbe.token = 0, 0
 					continue
 				}
-				raw.Body, err = sjson.SetBytes(raw.Body, "model", channelModel.Name)
+				// 排队后拿到的快照才是本轮真正发送的模型。分组名保留在 metadata。
+				if format == llm.APIFormatGeminiContents {
+					raw.Path = "/v1beta/models/" + channelModel.Name + ":" + action
+				} else {
+					raw.Body, err = sjson.SetBytes(raw.Body, "model", channelModel.Name)
+				}
 				if err != nil {
 					releaseCapacity()
 					releaseCapacity = nil
@@ -549,7 +572,9 @@ func Forward(format llm.APIFormat) gin.HandlerFunc {
 					result.buffered = result.buffered[1:]
 				} else if !result.events.Next() {
 					err = result.events.Err()
-					if result.terminal != nil && result.terminal.complete {
+					if format == llm.APIFormatGeminiContents && result.geminiState.complete() && err == nil {
+						upstreamComplete = true
+					} else if result.terminal != nil && result.terminal.complete {
 						upstreamComplete = true
 						if err == nil {
 							err = errors.New("converted stream ended before client terminal event")
@@ -565,7 +590,11 @@ func Forward(format llm.APIFormat) gin.HandlerFunc {
 					event = result.events.Current()
 				}
 				// 已提交的响应不能再换目标重试; 转发错误事件后作为本请求终态。
-				last, err = inspectStreamEvent(format, event)
+				last, err = result.geminiState.inspect(format, event)
+				if format == llm.APIFormatGeminiContents && passthrough && result.sourceComplete && len(result.buffered) == 0 {
+					// Startup already consumed EOF while buffering a metadata-only completion.
+					last = true
+				}
 				upstreamErr = err
 				upstreamComplete = result.sourceComplete || (last && err == nil)
 			}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -52,7 +53,7 @@ func (f UpstreamFailure) eligible() bool {
 		return false
 	}
 	switch f.Protocol {
-	case model.ProtocolOpenAIChatCompletion, model.ProtocolOpenAIResponse, model.ProtocolAnthropicMessage:
+	case model.ProtocolOpenAIChatCompletion, model.ProtocolOpenAIResponse, model.ProtocolAnthropicMessage, model.ProtocolGeminiContents:
 	default:
 		return false
 	}
@@ -102,6 +103,8 @@ func newUpstreamFailureCapture(ctx context.Context, channelID int, format llm.AP
 		capture.identity.Protocol = model.ProtocolOpenAIResponse
 	case llm.APIFormatAnthropicMessage:
 		capture.identity.Protocol = model.ProtocolAnthropicMessage
+	case llm.APIFormatGeminiContents:
+		capture.identity.Protocol = model.ProtocolGeminiContents
 	}
 	capture.requestModel(upstreamModel)
 	return capture
@@ -109,6 +112,17 @@ func newUpstreamFailureCapture(ctx context.Context, channelID int, format llm.AP
 
 func upstreamRequestModel(request *httpclient.Request) string {
 	if request == nil {
+		return ""
+	}
+	if request.APIFormat == string(llm.APIFormatGeminiContents) {
+		if u, err := url.Parse(request.URL); err == nil {
+			path := u.EscapedPath()
+			if i := strings.LastIndex(path, "/models/"); i >= 0 {
+				name, _, _ := geminiResource(path[i:])
+				value, _ := url.PathUnescape(name)
+				return value
+			}
+		}
 		return ""
 	}
 	// 只取得 model 身份；请求消息和 prompt 永不送入失败提取或匹配器。
@@ -247,7 +261,7 @@ func extractUpstreamFailure(identity UpstreamFailure, body []byte, eventType str
 	} else if streaming {
 		kind := rawFailureString(root["type"])
 		switch failure.Protocol {
-		case model.ProtocolOpenAIChatCompletion:
+		case model.ProtocolOpenAIChatCompletion, model.ProtocolGeminiContents:
 			var hasError bool
 			fields, hasError = rawFailureObject(root["error"])
 			if eventType != "error" && !hasError {
@@ -289,7 +303,7 @@ func extractUpstreamFailure(identity UpstreamFailure, body []byte, eventType str
 		var hasError bool
 		fields, hasError = rawFailureObject(root["error"])
 		switch failure.Protocol {
-		case model.ProtocolOpenAIChatCompletion:
+		case model.ProtocolOpenAIChatCompletion, model.ProtocolGeminiContents:
 			if !hasError {
 				return UpstreamFailure{}, false
 			}
@@ -314,6 +328,9 @@ func extractUpstreamFailure(identity UpstreamFailure, body []byte, eventType str
 	failure.Code = rawFailureCode(fields["code"])
 	if !suppressType {
 		failure.Type = boundedFailureIdentifier(rawFailureString(fields["type"]))
+	}
+	if failure.Protocol == model.ProtocolGeminiContents {
+		failure.Type = boundedFailureIdentifier(rawFailureString(fields["status"]))
 	}
 	if fields != nil {
 		failure.Message, failure.MessageTruncated = boundedFailureMessage(rawFailureString(fields["message"]))

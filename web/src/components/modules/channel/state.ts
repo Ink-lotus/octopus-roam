@@ -1,4 +1,4 @@
-import { ProtocolAll, type ChannelDetail } from '@/api/channel';
+import { ProtocolAll, ProtocolLegacy, type ChannelDetail } from '@/api/channel';
 import { cloneCooldownRules, type CooldownRule } from '@/api/cooldown';
 
 // ChannelFormState 是渠道表单的全部可编辑内容。
@@ -35,8 +35,7 @@ export function grantKey(modelName: string, keyName: string) {
 
 // 协议开关为空时沿用旧渠道的全协议默认值。
 export function normalizeAllowedProtocols(protocols: number) {
-    const normalized = protocols === 0 ? ProtocolAll : protocols & ProtocolAll;
-    return normalized === 0 ? ProtocolAll : normalized;
+    return (protocols & ProtocolAll) || ProtocolLegacy;
 }
 
 // 用主机名去掉最后一段域名后缀作为默认名称，端口、路径和凭据不参与命名。
@@ -69,7 +68,15 @@ export function mergeV1ForBaseURL(baseURL: string, saved?: ChannelDetail) {
 
 type ProtocolPathField = 'openai_chat_completion_path' | 'openai_response_path' | 'anthropic_message_path';
 
-export function effectiveProtocolPath(state: ChannelFormState, field: ProtocolPathField) {
+export function effectiveProtocolPath(state: ChannelFormState, field: ProtocolPathField | 'gemini') {
+    if (field === 'gemini') {
+        let prefix = '';
+        try {
+            prefix = new URL(state.base_url.trim()).pathname.replace(/\/+$/, '');
+        } catch { /* Use the default path while the URL is being entered. */ }
+        const versioned = /\/v1(?:beta)?$/.test(prefix) ? prefix : prefix + '/v1beta';
+        return versioned + '/models/{model}:generateContent · ' + versioned + '/models/{model}:streamGenerateContent?alt=sse';
+    }
     const endpoint = state[field];
     const base = state.base_url.trim();
     try {
@@ -94,7 +101,7 @@ export const emptyFormState: ChannelFormState = {
     enabled: true,
     follow_global_auto_update: true,
     max_concurrency: 0,
-    allowed_protocols: ProtocolAll,
+    allowed_protocols: ProtocolLegacy,
     proxy: false,
     openai_chat_completion_path: '/v1/chat/completions',
     openai_response_path: '/v1/responses',

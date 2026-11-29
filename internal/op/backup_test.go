@@ -38,7 +38,8 @@ func TestValidateDumpOrigin(t *testing.T) {
 		{"roam server archives", &model.DBDump{Product: "octopus-roam", Version: 1005}, ""},
 		{"roam extended cooldown", &model.DBDump{Product: "octopus-roam", Version: 1006}, ""},
 		{"roam channel paths", &model.DBDump{Product: "octopus-roam", Version: 1007}, ""},
-		{"future roam", &model.DBDump{Product: "octopus-roam", Version: 1008}, "unsupported octopus-roam"},
+		{"roam Gemini protocols", &model.DBDump{Product: "octopus-roam", Version: 1008}, ""},
+		{"future roam", &model.DBDump{Product: "octopus-roam", Version: 1009}, "unsupported octopus-roam"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := validateDumpOrigin(tc.dump)
@@ -66,10 +67,10 @@ func TestDumpConstantsAreIndependentOfUpstream(t *testing.T) {
 			t.Fatalf("missing upstream %d", version)
 		}
 	}
-	if len(roamDumpVersions) != 8 {
+	if len(roamDumpVersions) != 9 {
 		t.Fatal("roam whitelist changed")
 	}
-	for _, version := range []int{1000, 1001, 1002, 1003, 1004, 1005, 1006, 1007} {
+	for _, version := range []int{1000, 1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008} {
 		if _, ok := roamDumpVersions[version]; !ok {
 			t.Fatalf("missing roam %d", version)
 		}
@@ -133,7 +134,7 @@ func TestBackupDisabledStateAndConflictSemantics(t *testing.T) {
 		if channel.Enabled != channelEnabled || key.Enabled != keyEnabled || api.Enabled != apiEnabled {
 			t.Fatalf("enabled: channel=%t key=%t api=%t", channel.Enabled, key.Enabled, api.Enabled)
 		}
-		if !channel.FollowsGlobalAutoUpdate() || channel.AllowedProtocols != model.ProtocolAll || channel.MaxConcurrency != 0 {
+		if !channel.FollowsGlobalAutoUpdate() || channel.AllowedProtocols != model.ProtocolLegacy || channel.MaxConcurrency != 0 {
 			t.Fatal("legacy channel defaults lost")
 		}
 		if len(api.SupportedModels) != 1 || api.SupportedModels[0] != "example" {

@@ -3,6 +3,7 @@ package relay
 import (
 	"encoding/json"
 	"fmt"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/looplj/axonhub/llm/httpclient"
 	"github.com/looplj/axonhub/llm/transformer"
 	"github.com/looplj/axonhub/llm/transformer/anthropic"
+	"github.com/looplj/axonhub/llm/transformer/gemini"
 	"github.com/looplj/axonhub/llm/transformer/openai"
 	"github.com/looplj/axonhub/llm/transformer/openai/responses"
 	"github.com/tidwall/sjson"
@@ -35,12 +37,21 @@ func buildOutbound(channel model.Channel, grant model.ChannelGrant, channelKey m
 			protocol = model.ProtocolOpenAIResponse
 		case grant.Protocols&model.ProtocolOpenAIChatCompletion != 0:
 			protocol = model.ProtocolOpenAIChatCompletion
+		case grant.Protocols&model.ProtocolGeminiContents != 0:
+			protocol = model.ProtocolGeminiContents
 		}
 	}
 
 	key := auth.NewStaticKeyProvider(channelKey.Key)
 	baseURL, endpointPath := channel.Endpoint(protocol)
 	switch protocol {
+	case model.ProtocolGeminiContents:
+		base, query, err := channel.GeminiBaseURL()
+		if err != nil {
+			return nil, protocol, passthrough, err
+		}
+		outbound, err := gemini.NewOutboundTransformerWithConfig(gemini.Config{BaseURL: base, APIVersion: path.Base(base), APIKeyProvider: key})
+		return geminiOutbound{outbound, query}, protocol, passthrough, err
 	case model.ProtocolOpenAIChatCompletion:
 		outbound, err := openai.NewOutboundTransformerWithConfig(&openai.Config{PlatformType: openai.PlatformOpenAI, BaseURL: baseURL, EndpointPath: endpointPath, APIKeyProvider: key})
 		return outbound, protocol, passthrough, err

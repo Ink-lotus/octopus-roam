@@ -64,6 +64,7 @@ const PROTOCOL_LABELS: Record<number, string> = {
     [Protocol.OpenAIChatCompletion]: 'Chat',
     [Protocol.OpenAIResponse]: 'Response',
     [Protocol.AnthropicMessage]: 'Message',
+    [Protocol.GeminiContents]: 'Gemini',
 };
 
 function formatTargetChannel(channel: string, keyName?: string) {

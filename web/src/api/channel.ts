@@ -10,9 +10,11 @@ export const Protocol = {
     OpenAIChatCompletion: 1 << 1,
     OpenAIResponse: 1 << 2,
     AnthropicMessage: 1 << 3,
+    GeminiContents: 1 << 4,
 } as const;
 
-export const ProtocolAll = Protocol.OpenAIChatCompletion | Protocol.OpenAIResponse | Protocol.AnthropicMessage;
+export const ProtocolLegacy = Protocol.OpenAIChatCompletion | Protocol.OpenAIResponse | Protocol.AnthropicMessage;
+export const ProtocolAll = ProtocolLegacy | Protocol.GeminiContents;
 
 // Dialect 是上游在标准协议之上的方言，决定出站转换器的厂商特化配置。
 // 地址与路径不属于方言范畴，由前端按服务商预填到渠道字段上。
@@ -127,7 +129,7 @@ export type ChannelStatsFormatted = {
 // 渠道尚未保存时也可试拉，故随请求携带整份渠道配置：探测用的地址、协议路径、代理、Header 与过滤表达式
 // 必须和保存后生效的完全一致，直接给编辑态即可，探测用不上的字段后端忽略。
 // 名称可为空：探测常发生在渠道尚未命名时，后端只要求地址非空。
-// 不带协议：后端一次同时探 OpenAI 与 Anthropic 两侧，协议支持由各侧响应决定。
+// 后端按渠道启用的协议族并发探测，合并各模型目录返回的协议位。
 type FetchModelRequest = {
     channel: Omit<ChannelDetail, 'id' | 'keys' | 'models' | 'grants'>;
     key: string;

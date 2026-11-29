@@ -220,8 +220,8 @@ func TestLegacyChannelAllowedProtocolsDefaultToAll(t *testing.T) {
 	if err := db.GetDB().Where("name = ?", name).First(&channel).Error; err != nil {
 		t.Fatal(err)
 	}
-	if channel.AllowedProtocols != model.ProtocolAll {
-		t.Fatalf("legacy channel allowed protocols = %d, want %d", channel.AllowedProtocols, model.ProtocolAll)
+	if channel.AllowedProtocols != model.ProtocolLegacy {
+		t.Fatalf("legacy channel allowed protocols = %d, want %d", channel.AllowedProtocols, model.ProtocolLegacy)
 	}
 }
 

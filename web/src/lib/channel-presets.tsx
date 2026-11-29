@@ -3,6 +3,7 @@ import type { SvgIconProps } from '@thesvg/react';
 import NewAPIIcon from '@thesvg/react/new-api';
 import OpenAIIcon from '@thesvg/react/openai-chatgpt';
 import AnthropicIcon from '@thesvg/react/anthropic';
+import GeminiIcon from '@thesvg/react/gemini';
 import VolcengineIcon from '@thesvg/react/volcengine';
 import DeepSeekIcon from '@thesvg/react/deepseek';
 import OpenRouterIcon from '@thesvg/react/openrouter';
@@ -13,7 +14,7 @@ import ZhipuIcon from '@thesvg/react/zhipu';
 import XAIIcon from '@thesvg/react/xai-grok';
 import SiliconFlowIcon from '@thesvg/react/siliconcloud-siliconflow';
 import AzureIcon from '@thesvg/react/azure-azure-openai';
-import type { Dialect } from '@/api/channel';
+import { Protocol, type Dialect } from '@/api/channel';
 
 // ChannelPreset 是服务商的地址, 路径与方言预填模板。
 // 地址与路径只在前端存在, 不落库: 这些服务商对后端没有区别, 只是地址和路径不同。
@@ -24,6 +25,7 @@ export type ChannelPreset = {
     Icon: ComponentType<SvgIconProps>;
     iconClassName?: string; // 单色图标在深色主题下需反色。
     dialect: Dialect;
+    allowed_protocols?: number;
     base_url: string;
     openai_chat_completion_path: string;
     openai_response_path: string;
@@ -52,6 +54,12 @@ export const CHANNEL_PRESETS: ChannelPreset[] = [
         id: 'anthropic', label: 'Anthropic', Icon: AnthropicIcon, iconClassName: 'brightness-0 dark:invert',
         dialect: 'generic',
         base_url: 'https://api.anthropic.com',
+        openai_chat_completion_path: CHAT, openai_response_path: RESP, anthropic_message_path: ANTH,
+    },
+    {
+        id: 'gemini', label: 'Google Gemini', Icon: GeminiIcon,
+        dialect: 'generic', allowed_protocols: Protocol.GeminiContents,
+        base_url: 'https://generativelanguage.googleapis.com',
         openai_chat_completion_path: CHAT, openai_response_path: RESP, anthropic_message_path: ANTH,
     },
     {
