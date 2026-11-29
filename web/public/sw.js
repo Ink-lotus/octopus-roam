@@ -1,5 +1,5 @@
-// 缓存策略或预缓存结构变化时递增版本，以便激活阶段清理旧缓存。
-const CACHE_VERSION = 'v2';
+// 缓存策略、预缓存结构或固定图标内容变化时递增版本，以便重新预缓存并清理旧缓存。
+const CACHE_VERSION = 'v3';
 const CACHE_NAMES = {
     shell: `octopus-roam-shell-${CACHE_VERSION}`,
     static: `octopus-roam-static-${CACHE_VERSION}`,

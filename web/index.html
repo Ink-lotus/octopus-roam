@@ -44,69 +44,113 @@
         background: oklch(0.2809 0.0264 153.4040);
         color: oklch(0.6990 0.1292 144.8727);
       }
-      #initial-loader.octo-hide {
-        opacity: 0;
-        pointer-events: none;
-      }
-      #initial-loader svg {
-        width: 120px;
-        height: 120px;
-      }
-      #initial-loader .octo-group {
-        animation: octoFade 2s ease-in-out infinite;
-      }
+      #initial-loader.octo-hide { opacity: 0; pointer-events: none; }
+      #initial-loader svg { width: 120px; height: 120px; overflow: visible; }
+
+      #initial-loader .octo-group { animation: octoFade 2s ease-in-out infinite; }
       #initial-loader path {
         fill: none;
         stroke: currentColor;
         stroke-width: 6;
         stroke-linecap: round;
-        stroke-dasharray: 1 2;
-        stroke-dashoffset: 1;
-        opacity: 0;
+        stroke-linejoin: round;
       }
-      #initial-loader .octo-outline {
-        animation: octoDrawOuter 2s ease-in-out infinite both;
-      }
-      #initial-loader .octo-inner {
-        animation: octoDrawInner 2s ease-in-out infinite both;
-      }
+      #initial-loader .octo-draw { stroke-dasharray: 1 2; stroke-dashoffset: 1; opacity: 0; }
+
+      /* 1. 主体轮廓：沿用上游笔画，右侧触手一笔连到指南针外圈 */
+      #initial-loader .octo-outline-full { animation: octoDrawOuter 2s ease-in-out infinite both, octoHeadOut 2s step-end infinite; }
+      #initial-loader .octo-outline-clip { animation: octoDrawOuter 2s ease-in-out infinite both, octoHeadIn 2s step-end infinite; }
+      /* 2. 两条内侧触须 */
+      #initial-loader .octo-inner { animation: octoDrawInner 2s ease-in-out infinite both; }
+      /* 3. 牛仔帽落下，帽檐落定后只压缩帽冠，帽檐位置不动 */
+      #initial-loader .octo-hat { animation: octoHatDrop 2s infinite both; }
+      #initial-loader .octo-crown { animation: octoCrownSquash 2s ease-out infinite; transform-box: fill-box; transform-origin: 50% 100%; }
+      #initial-loader .octo-band { stroke-width: 3.5; }
+      /* 4. 最后出现箭头，并晃动两下 */
+      #initial-loader .octo-needle { stroke-width: 4.5; animation: octoDrawNeedle 2s ease-out infinite both, octoNeedleSwing 2s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
 
       @keyframes octoDrawOuter {
         0%   { stroke-dashoffset: 1; opacity: 0; }
-        4%   { opacity: 1; }
-        28%  { stroke-dashoffset: 0; opacity: 1; }
+        3%   { opacity: 1; }
+        18%  { stroke-dashoffset: 0; opacity: 1; }
         100% { stroke-dashoffset: 0; opacity: 1; }
       }
       @keyframes octoDrawInner {
-        0%   { stroke-dashoffset: 1; opacity: 0; }
-        32%  { stroke-dashoffset: 1; opacity: 0; }
-        34%  { stroke-dashoffset: 1; opacity: 1; }
-        58%  { stroke-dashoffset: 0; opacity: 1; }
+        0%, 18% { stroke-dashoffset: 1; opacity: 0; }
+        20%  { stroke-dashoffset: 1; opacity: 1; }
+        28%  { stroke-dashoffset: 0; opacity: 1; }
         100% { stroke-dashoffset: 0; opacity: 1; }
+      }
+      @keyframes octoHatDrop {
+        0%, 28% { transform: translateY(-34px); opacity: 0; animation-timing-function: cubic-bezier(.55, 0, 1, .45); }
+        30%  { opacity: 1; }
+        40%, 100% { transform: translateY(0); opacity: 1; }
+      }
+      @keyframes octoCrownSquash {
+        0%, 40% { transform: scale(1, 1); }
+        44%  { transform: scale(1.04, 0.86); }
+        48%  { transform: scale(0.99, 1.04); }
+        52%, 100% { transform: scale(1, 1); }
+      }
+      /* 帽檐落定的同一帧，头顶切换为被帽檐中线裁切的版本，不留缝隙 */
+      @keyframes octoHeadOut { 0% { visibility: visible; } 40% { visibility: hidden; } 100% { visibility: hidden; } }
+      @keyframes octoHeadIn  { 0% { visibility: hidden; }  40% { visibility: visible; } 100% { visibility: visible; } }
+      @keyframes octoDrawNeedle {
+        0%, 42% { stroke-dashoffset: 1; opacity: 0; }
+        43%  { stroke-dashoffset: 1; opacity: 1; }
+        50%  { stroke-dashoffset: 0; opacity: 1; }
+        100% { stroke-dashoffset: 0; opacity: 1; }
+      }
+      @keyframes octoNeedleSwing {
+        0%, 50% { transform: rotate(0deg); }
+        54%  { transform: rotate(-26deg); }
+        60%  { transform: rotate(14deg); }
+        64%  { transform: rotate(-5deg); }
+        68%, 100% { transform: rotate(0deg); }
       }
       @keyframes octoFade {
         0%   { opacity: 1; }
-        70%  { opacity: 1; }
+        90%  { opacity: 1; }
         100% { opacity: 0; }
       }
 
+      /* 停止动画后保留 SVG 属性中的缩放、平移和帽子倾角。 */
       @media (prefers-reduced-motion: reduce) {
-        #initial-loader .octo-group,
-        #initial-loader path {
+        #initial-loader *,
+        #initial-loader .octo-group {
           animation: none !important;
           opacity: 1 !important;
           stroke-dashoffset: 0 !important;
         }
+        #initial-loader .octo-outline-full { visibility: hidden; }
       }
     </style>
   </head>
   <body class="antialiased">
     <div id="initial-loader" role="status" aria-label="Loading">
       <svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <clipPath id="octo-hat-clip">
+            <path transform="translate(-3 -4) rotate(-10 50 30)" d="M2 26 Q6 36 20 33 Q50 41 80 33 Q94 36 98 26 L160 26 V200 H-60 V26 Z" />
+          </clipPath>
+        </defs>
         <g class="octo-group">
-          <path class="octo-outline" pathLength="1" d="M20 90 Q30 90 30 83 Q30 80 27.88 77.88 C25 75 15 65 15 50 C15 30 30 15 50 15 C70 15 85 30 85 50 C85 65 75 75 72.12 77.88 Q70 80 70 83 Q70 90 80 90" />
-          <path class="octo-inner" pathLength="1" d="M43 77 L43 85 C43 87.76 40.76 90 38 90" />
-          <path class="octo-inner" pathLength="1" d="M62 90 C59.24 90 57 87.76 57 85 L57 77" />
+          <g transform="translate(8 17) scale(0.74)">
+            <path class="octo-draw octo-outline-full" pathLength="1" d="M20 90 Q30 90 30 83 Q30 80 27.88 77.88 C25 75 15 65 15 50 C15 30 30 15 50 15 C70 15 85 30 85 50 C85 65 75 75 72.12 77.88 Q70 80 70 83 Q70 90 80 90 C92 90 96 78 103 78 A14 14 0 1 0 103 50 A14 14 0 1 0 103 78" />
+            <path class="octo-draw octo-outline-clip" clip-path="url(#octo-hat-clip)" pathLength="1" d="M20 90 Q30 90 30 83 Q30 80 27.88 77.88 C25 75 15 65 15 50 C15 30 30 15 50 15 C70 15 85 30 85 50 C85 65 75 75 72.12 77.88 Q70 80 70 83 Q70 90 80 90 C92 90 96 78 103 78 A14 14 0 1 0 103 50 A14 14 0 1 0 103 78" />
+            <path class="octo-draw octo-inner" pathLength="1" d="M43 77 L43 85 C43 87.76 40.76 90 38 90" />
+            <path class="octo-draw octo-inner" pathLength="1" d="M62 90 C59.24 90 57 87.76 57 85 L57 77" />
+            <path class="octo-draw octo-needle" pathLength="1" d="M99 68 L108 59 M102 59 L108 59 L108 65" />
+            <g class="octo-hat">
+              <g transform="translate(-3 -4) rotate(-10 50 30)">
+                <g class="octo-crown">
+                  <path d="M27 32 C26 12 33 1 40 4 Q50 9 60 4 C67 1 74 12 73 32" />
+                  <path class="octo-band" d="M28 24 Q50 29 72 24" />
+                </g>
+                <path d="M2 26 Q6 36 20 33 Q50 41 80 33 Q94 36 98 26" />
+              </g>
+            </g>
+          </g>
         </g>
       </svg>
     </div>
