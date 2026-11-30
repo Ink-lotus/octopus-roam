@@ -18,3 +18,6 @@ static/out/*
 
 # 本地正式交付材料，不随 Git 同步
 /artifacts/
+
+# 本机验收证据与日志，不随 Git 同步
+/evidence/
