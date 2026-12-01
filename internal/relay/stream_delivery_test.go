@@ -15,6 +15,7 @@ import (
 
 	"github.com/Ink-lotus/octopus-roam/internal/model"
 	"github.com/Ink-lotus/octopus-roam/internal/op"
+	"github.com/Ink-lotus/octopus-roam/internal/rhttp"
 	"github.com/gin-contrib/sse"
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/httpclient"
@@ -417,48 +418,163 @@ func TestStreamDeliveryThroughRelay(t *testing.T) {
 	}
 }
 
-func TestStreamDeliveryReleasesDedicatedProxy(t *testing.T) {
-	for _, mode := range []string{"success", "short-terminal"} {
-		t.Run(mode, func(t *testing.T) {
-			var connections, closes atomic.Int32
-			closed := make(chan struct{}, 2)
-			proxy := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				w.Header().Set("Content-Type", "text/event-stream")
-				_, _ = io.WriteString(w, chatCompletionStreamBody)
-			}))
-			proxy.Config.ConnState = func(_ net.Conn, state http.ConnState) {
-				if state == http.StateNew {
-					connections.Add(1)
-				}
-				if state == http.StateClosed {
-					closes.Add(1)
-					closed <- struct{}{}
-				}
-			}
-			proxy.Start()
-			defer proxy.Close()
-			group := protocolHealthGroup(t, proxy.URL, model.ProtocolOpenAIChatCompletion, testRelayConfig(1))
-			channelID := channelIDOfGrant(t, group.Items[0].ChannelGrantID)
-			detail, err := op.ChannelDetailGet(channelID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			detail.Proxy, detail.ChannelProxy, detail.MaxConcurrency = true, proxy.URL, 1
-			if _, err := op.ChannelUpdate(&detail, t.Context()); err != nil {
-				t.Fatal(err)
-			}
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-			defer cancel()
-			writer := &deliveryWriter{ResponseRecorder: httptest.NewRecorder(), mode: mode, cancel: cancel}
-			newRelayEngine().ServeHTTP(writer, chatRequest(t, group.Name, true).WithContext(ctx))
-			select {
-			case <-closed:
-			case <-ctx.Done():
-				t.Fatal("dedicated proxy connection remained open after Relay returned")
-			}
-			if connections.Load() != 1 || closes.Load() != 1 || ChannelConcurrencyStats(channelID).Active != 0 {
-				t.Fatalf("resource counts: opened=%d closed=%d capacity=%+v", connections.Load(), closes.Load(), ChannelConcurrencyStats(channelID))
-			}
-		})
+// The proxy only tunnels to this test's TLS server. Count CONNECT handshakes
+// separately from the application requests carried inside them.
+func newTestConnectProxy(t *testing.T, upstream *httptest.Server, tunnels *atomic.Int32) string {
+	t.Helper()
+	target := upstream.Listener.Addr().String()
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodConnect || r.Host != target {
+			http.Error(w, "unexpected tunnel target", http.StatusBadRequest)
+			return
+		}
+		dst, err := net.DialTimeout("tcp", target, 5*time.Second)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		defer dst.Close()
+		src, buffered, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer src.Close()
+		tunnels.Add(1)
+		if _, err := io.WriteString(src, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
+			return
+		}
+		go func() {
+			_, _ = io.Copy(dst, buffered)
+			dst.Close()
+		}()
+		_, _ = io.Copy(src, dst)
+	}))
+	t.Cleanup(proxy.Close)
+	proxyURL := "http://" + testName(t, "proxy") + "@" + proxy.Listener.Addr().String()
+	client, err := rhttp.ChannelProxy(proxyURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Trust the fixture certificate on this proxy's transport before its first request.
+	client.Transport.(*http.Transport).TLSClientConfig = upstream.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+	t.Cleanup(client.CloseIdleConnections)
+	return proxyURL
+}
+
+func setDeliveryTestProxy(t *testing.T, channelID int, proxyURL string) {
+	t.Helper()
+	detail, err := op.ChannelDetailGet(channelID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	detail.Proxy, detail.ChannelProxy, detail.MaxConcurrency = true, proxyURL, 1
+	if _, err := op.ChannelUpdate(&detail, t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStreamDeliveryReusesDedicatedProxy(t *testing.T) {
+	var calls, firstTunnels, secondTunnels atomic.Int32
+	peers := make(chan string, 8)
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		peers <- r.RemoteAddr
+		if r.Header.Get("Accept") == "text/event-stream" {
+			w.Header().Set("Content-Type", "text/event-stream")
+			const terminal = "data: [DONE]\n\n"
+			_, _ = io.WriteString(w, strings.TrimSuffix(chatCompletionStreamBody, terminal))
+			w.(http.Flusher).Flush()
+			_, _ = io.WriteString(w, terminal)
+			w.(http.Flusher).Flush()
+			time.Sleep(25 * time.Millisecond) // HTTP EOF arrives after the SSE terminal.
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, chatCompletionBody)
+	}))
+	t.Cleanup(upstream.Close)
+	first := newTestConnectProxy(t, upstream, &firstTunnels)
+	second := newTestConnectProxy(t, upstream, &secondTunnels)
+	group := protocolHealthGroup(t, upstream.URL, model.ProtocolOpenAIChatCompletion, testRelayConfig(1))
+	channelID := group.Items[0].ChannelID
+	engine := newRelayEngine()
+	send := func(stream bool, mode string) string {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		writer := &deliveryWriter{ResponseRecorder: httptest.NewRecorder(), mode: mode}
+		engine.ServeHTTP(writer, chatRequest(t, group.Name, stream).WithContext(ctx))
+		if writer.Code != http.StatusOK || !strings.Contains(writer.Body.String(), "pong") || ChannelConcurrencyStats(channelID).Active != 0 {
+			t.Fatalf("delivery: status=%d body=%q capacity=%+v", writer.Code, writer.Body, ChannelConcurrencyStats(channelID))
+		}
+		if stream && writer.terminalFlushed != (mode == "success") {
+			t.Fatalf("terminal flushed=%t for %s", writer.terminalFlushed, mode)
+		}
+		return <-peers
+	}
+	setDeliveryTestProxy(t, channelID, first)
+	firstPeer := send(false, "success")
+	send(false, "success")
+	send(true, "success")
+	send(true, "success")
+	if firstTunnels.Load() != 1 || calls.Load() != 4 {
+		t.Fatalf("four requests used %d CONNECT tunnels and reached the upstream %d times", firstTunnels.Load(), calls.Load())
+	}
+	setDeliveryTestProxy(t, channelID, second)
+	if send(false, "success") == firstPeer {
+		t.Fatal("request still used the previous proxy after a configuration change")
+	}
+	setDeliveryTestProxy(t, channelID, first)
+	if send(true, "short-terminal") != firstPeer {
+		t.Fatal("returning to the first proxy lost its existing tunnel")
+	}
+	if firstTunnels.Load() != 1 || secondTunnels.Load() != 1 {
+		t.Fatalf("proxy switch: first CONNECTs=%d second CONNECTs=%d", firstTunnels.Load(), secondTunnels.Load())
+	}
+	send(true, "success")
+	if calls.Load() != 7 {
+		t.Fatalf("upstream requests=%d, want 7", calls.Load())
+	}
+}
+
+func TestProxyStreamTailWithoutEOF(t *testing.T) {
+	closed := make(chan struct{})
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, chatCompletionStreamBody+"data: after-terminal\n\n")
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+		close(closed)
+	}))
+	defer proxy.Close()
+	group := protocolHealthGroup(t, "http://upstream.invalid", model.ProtocolOpenAIChatCompletion, testRelayConfig(1))
+	channelID := group.Items[0].ChannelID
+	setDeliveryTestProxy(t, channelID, proxy.URL)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	writer := &deliveryWriter{ResponseRecorder: httptest.NewRecorder(), mode: "success"}
+	newRelayEngine().ServeHTTP(writer, chatRequest(t, group.Name, true).WithContext(ctx))
+	if ctx.Err() != nil || !writer.terminalFlushed || strings.Contains(writer.Body.String(), "after-terminal") {
+		t.Fatalf("unfinished HTTP body affected the delivered stream: ctx=%v body=%q", ctx.Err(), writer.Body)
+	}
+	if state := compatState(t, group); state.Status != StatusSuccess || state.Attempt != 1 || ChannelConcurrencyStats(channelID).Active != 0 {
+		t.Fatalf("unfinished HTTP body affected accounting: %+v", state)
+	}
+	select {
+	case <-closed:
+	case <-ctx.Done():
+		t.Fatal("upstream connection remained open after the drain timeout")
+	}
+}
+
+func TestProxyStreamTailByteLimit(t *testing.T) {
+	body := strings.NewReader(strings.Repeat("x", maxProxyStreamTailBytes+1))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	drainProxyStreamTail(body, cancel)
+	if ctx.Err() == nil || body.Len() != 1 {
+		t.Fatalf("oversized tail: canceled=%t unread=%d, want true and 1", ctx.Err() != nil, body.Len())
 	}
 }

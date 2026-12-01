@@ -19,6 +19,7 @@ import (
 
 	"github.com/Ink-lotus/octopus-roam/internal/model"
 	"github.com/Ink-lotus/octopus-roam/internal/op"
+	"github.com/Ink-lotus/octopus-roam/internal/rhttp"
 	"github.com/gin-gonic/gin"
 	"github.com/looplj/axonhub/llm"
 	"github.com/looplj/axonhub/llm/httpclient"
@@ -770,6 +771,18 @@ func (w *startupDeliveryWriter) Flush() {
 	}
 }
 
+// Once Relay releases the response body, closing the pool's idle connections
+// must also release the socket for completed, failed, and canceled streams.
+func assertProxyStreamReleased(t *testing.T, proxyURL string, closed <-chan struct{}) {
+	t.Helper()
+	client, err := rhttp.ChannelProxy(proxyURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.CloseIdleConnections()
+	awaitStartupSignal(t, closed)
+}
+
 func TestStreamStartupDeliveryAndConnections(t *testing.T) {
 	for _, protocol := range startupProtocols() {
 		for _, mode := range []string{"success", "short-terminal", "write-error", "cancel-before-terminal", "cancel-after-terminal", "short-first-empty", "write-first-empty", "cancel-after-empty-terminal", "startup-error", "startup-overflow"} {
@@ -818,7 +831,7 @@ func TestStreamStartupDeliveryAndConnections(t *testing.T) {
 				defer cancel()
 				writer := &startupDeliveryWriter{ResponseRecorder: httptest.NewRecorder(), mode: mode, terminal: protocol.ending[len(protocol.ending)-1], cancel: cancel}
 				startupEngine(protocol).ServeHTTP(writer, compatRequest(t, group, protocol.format, true, nil).WithContext(ctx))
-				awaitStartupSignal(t, closed)
+				assertProxyStreamReleased(t, proxy.URL, closed)
 				if connections.Load() != 1 || closes.Load() != 1 || calls.Load() != 1 {
 					t.Fatalf("connection/send ownership: opened=%d closed=%d sent=%d", connections.Load(), closes.Load(), calls.Load())
 				}

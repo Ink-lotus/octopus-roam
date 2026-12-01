@@ -340,9 +340,6 @@ func Forward(format llm.APIFormat) gin.HandlerFunc {
 					if result != nil && result.events != nil {
 						result.events.Close()
 						result.finalize = result.events
-						if result.closeIdle != nil {
-							result.closeIdle()
-						}
 					}
 				}
 			}
@@ -461,9 +458,6 @@ func Forward(format llm.APIFormat) gin.HandlerFunc {
 			if ctx.Err() != nil {
 				if result.events != nil {
 					result.events.Close()
-				}
-				if result.closeIdle != nil {
-					result.closeIdle()
 				}
 				cancelRound()
 				if releaseCapacity != nil {
@@ -642,11 +636,10 @@ func Forward(format llm.APIFormat) gin.HandlerFunc {
 			}
 			clear(result.buffered)
 			result.buffered = nil
-			result.events.Close()
-			// 事件流已读完, 渠道专用代理的独占连接池到此归还。
-			if result.closeIdle != nil {
-				result.closeIdle()
+			if result.proxyStreamTail != nil && upstreamComplete && err == nil && roundCtx.Err() == nil {
+				drainProxyStreamTail(result.proxyStreamTail, cancelRound)
 			}
+			result.events.Close()
 			cancelRound()
 			// 使用客户端协议转换器聚合已转发事件, 统一取得最终响应正文和用量。
 			if releaseCapacity != nil {

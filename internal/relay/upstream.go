@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/Ink-lotus/octopus-roam/internal/model"
 	"github.com/Ink-lotus/octopus-roam/internal/rhttp"
@@ -25,46 +26,34 @@ import (
 // 透传响应保留上游响应头; 跨协议响应由客户端协议决定响应头。失败以 error 返回,
 // 仅在真实源需要异步结算时额外携带已关闭源的 finalize, 不携带可写出的响应。
 type upstreamResponse struct {
-	geminiState    geminiStreamState
-	body           []byte                                  // 非流式响应的完整正文。
-	header         http.Header                             // 同协议透传时需要原样返回的上游响应头。
-	events         streams.Stream[*httpclient.StreamEvent] // 原始流及其可选能力; 先重放 buffered 再继续读取。
-	first          *httpclient.StreamEvent                 // 已预读并验证的首个事件。
-	last           bool                                    // 首个事件已经终止整个响应流。
-	usage          *llm.Usage                              // 上游本次可确认的用量。
-	buffered       []*httpclient.StreamEvent               // first 之后已预读的事件, 写出时逐项释放引用。
-	sourceComplete bool                                    // 预读已确认源成功终态, 独立于客户端是否交付。
-	// closeIdle 非 nil 时为渠道专用代理独占客户端的空闲连接归还入口, 消费方读完事件流后必须调用。
-	// 仅流式响应会带上它: 非流式响应返回时连接已经用完, 由发起方就地归还。
-	closeIdle func()
-	terminal  *validatedStream                        // 原始上游终态，转换器生成的客户端结束事件不能替代它。
-	converted *conversionMiddleware                   // 转换前已观察用量与源流推进入口。
-	finalize  streams.Stream[*httpclient.StreamEvent] // 预读失败后, 待 handler 释放容量再等待的真实源结算。
-	failure   *upstreamFailureCapture                 // 原始上游失败，包括提交后才观察到的错误。
+	geminiState     geminiStreamState
+	body            []byte                                  // 非流式响应的完整正文。
+	header          http.Header                             // 同协议透传时需要原样返回的上游响应头。
+	events          streams.Stream[*httpclient.StreamEvent] // 原始流及其可选能力; 先重放 buffered 再继续读取。
+	proxyStreamTail io.Reader                               // 渠道专用代理的 HTTP/1 响应体，供成功终态交付后读到 EOF。
+	first           *httpclient.StreamEvent                 // 已预读并验证的首个事件。
+	last            bool                                    // 首个事件已经终止整个响应流。
+	usage           *llm.Usage                              // 上游本次可确认的用量。
+	buffered        []*httpclient.StreamEvent               // first 之后已预读的事件, 写出时逐项释放引用。
+	sourceComplete  bool                                    // 预读已确认源成功终态, 独立于客户端是否交付。
+	terminal        *validatedStream                        // 原始上游终态，转换器生成的客户端结束事件不能替代它。
+	converted       *conversionMiddleware                   // 转换前已观察用量与源流推进入口。
+	finalize        streams.Stream[*httpclient.StreamEvent] // 预读失败后, 待 handler 释放容量再等待的真实源结算。
+	failure         *upstreamFailureCapture                 // 原始上游失败，包括提交后才观察到的错误。
 }
 
 // resolveUpstreamClient 按渠道代理配置取得本轮上游请求使用的客户端。
-// 第二个返回值非 nil 时说明客户端是为渠道专用代理新建的独占实例, 不进共享连接池, 用完须调用它归还空闲连接。
-func resolveUpstreamClient(channel model.Channel, contexts ...context.Context) (*http.Client, func(), error) {
+func resolveUpstreamClient(ctx context.Context, channel model.Channel) (*http.Client, error) {
 	switch {
 	case !channel.Proxy:
-		client, err := rhttp.Direct()
-		return client, nil, err
-	case channel.ChannelProxy == "":
-		if len(contexts) > 0 {
-			if attempt, ok := contexts[0].Value(cooldownSendContextKey{}).(cooldownSendContext); ok {
-				client, err := rhttp.ProxyForURL(attempt.config.ProxyURL)
-				return client, nil, err
-			}
-		}
-		client, err := rhttp.Proxy()
-		return client, nil, err
+		return rhttp.Direct()
+	case channel.ChannelProxy != "":
+		return rhttp.ChannelProxy(channel.ChannelProxy)
 	default:
-		client, err := rhttp.New(channel.ChannelProxy)
-		if err != nil {
-			return nil, nil, err
+		if attempt, ok := ctx.Value(cooldownSendContextKey{}).(cooldownSendContext); ok {
+			return rhttp.ProxyForURL(attempt.config.ProxyURL)
 		}
-		return client, client.CloseIdleConnections, nil
+		return rhttp.Proxy()
 	}
 }
 
@@ -72,9 +61,10 @@ func resolveUpstreamClient(channel model.Channel, contexts ...context.Context) (
 // 发送前的失败(请求构造, 参数解析, 代理初始化)不经过 RoundTrip, 故调用方据此可区分
 // "本轮根本没发出上游请求"与"已发出但失败(连接失败, 响应超时, 上游报错)"。
 type trackingTransport struct {
-	inner   http.RoundTripper
-	sent    *atomic.Bool
-	failure *upstreamFailureCapture
+	inner    http.RoundTripper
+	sent     atomic.Bool
+	failure  *upstreamFailureCapture
+	response atomic.Pointer[http.Response]
 }
 
 // RoundTrip 标记本轮已进入 HTTP 传输后再交给真正的传输层。
@@ -84,23 +74,47 @@ func (t *trackingTransport) RoundTrip(request *http.Request) (*http.Response, er
 	}
 	t.sent.Store(true)
 	response, err := t.inner.RoundTrip(request)
+	t.response.Store(response)
 	if response != nil {
 		t.failure.responseStatus(response.StatusCode)
 	}
 	return response, err
 }
 
-// trackUpstreamRoundTrip 返回一个上报"是否已发起 HTTP 传输"的客户端副本及其标志。
-// 只包一层传输层: 原客户端的连接池与归还入口仍指向同一个传输层, 故并发与连接复用行为不变。
-func trackUpstreamRoundTrip(client *http.Client, failure *upstreamFailureCapture) (*http.Client, *atomic.Bool) {
+// trackUpstreamRoundTrip 返回客户端副本和本轮传输记录。
+// 每次请求单独记录发送状态，底层仍使用原客户端的连接池。
+func trackUpstreamRoundTrip(client *http.Client, failure *upstreamFailureCapture) (*http.Client, *trackingTransport) {
 	transport := client.Transport
 	if transport == nil {
 		transport = http.DefaultTransport
 	}
-	sent := &atomic.Bool{}
+	trip := &trackingTransport{inner: transport, failure: failure}
 	tracked := *client
-	tracked.Transport = &trackingTransport{inner: transport, sent: sent, failure: failure}
-	return &tracked, sent
+	tracked.Transport = trip
+	return &tracked, trip
+}
+
+func (t *trackingTransport) proxyStreamTail(channel model.Channel) io.Reader {
+	resp := t.response.Load()
+	if channel.Proxy && channel.ChannelProxy != "" && resp != nil && resp.ProtoMajor == 1 && !resp.Close {
+		return resp.Body
+	}
+	return nil
+}
+
+const (
+	proxyStreamTailTimeout  = 100 * time.Millisecond
+	maxProxyStreamTailBytes = 8 << 10
+)
+
+// 终态已经 Flush 给客户端。读到 HTTP EOF 才能把连接归还给池；
+// 尾部过长或迟迟不结束时，取消本轮请求即可打断 net/http 的读取。
+func drainProxyStreamTail(body io.Reader, cancel context.CancelFunc) {
+	timer := time.AfterFunc(proxyStreamTailTimeout, cancel)
+	defer timer.Stop()
+	if _, err := io.CopyN(io.Discard, body, maxProxyStreamTailBytes); err != io.EOF {
+		cancel()
+	}
 }
 
 // sendPassthrough 以同协议透传方式请求上游, 取得的响应无需转换即可回给客户端。
@@ -110,32 +124,23 @@ func sendPassthrough(ctx context.Context, format llm.APIFormat, raw *httpclient.
 	if err != nil {
 		return nil, false, err
 	}
-	httpClient, closeIdle, err := resolveUpstreamClient(channel, ctx)
+	httpClient, err := resolveUpstreamClient(ctx, channel)
 	if err != nil {
 		return nil, false, err
 	}
 	// 传输层上报必须在发起之前装好, 其后的失败一律算已发出。
 	failureCapture := newUpstreamFailureCapture(ctx, channel.ID, format, modelName)
-	httpClient, sent := trackUpstreamRoundTrip(httpClient, failureCapture)
+	httpClient, trip := trackUpstreamRoundTrip(httpClient, failureCapture)
 
 	if format == llm.APIFormatGeminiContents {
 		httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	}
 	if streaming {
-		// 流式响应返回后仍在读上游连接, 归还入口随响应交给消费方; 取不到响应时就地归还。
 		result, err := sendPassthroughStream(ctx, format, request, httpClient, failureCapture)
-		if err != nil {
-			if closeIdle != nil {
-				closeIdle()
-			}
-			return nil, sent.Load(), failureCapture.wrap(err)
+		if err == nil {
+			result.proxyStreamTail = trip.proxyStreamTail(channel)
 		}
-		result.closeIdle = closeIdle
-		return result, sent.Load(), nil
-	}
-	// 非流式响应在 Do 返回时正文已读完, 连接可以立即归还。
-	if closeIdle != nil {
-		defer closeIdle()
+		return result, trip.sent.Load(), failureCapture.wrap(err)
 	}
 
 	response, err := httpclient.NewHttpClientWithClient(httpClient).Do(ctx, request)
@@ -147,18 +152,18 @@ func sendPassthrough(ctx context.Context, format llm.APIFormat, raw *httpclient.
 				err = fmt.Errorf("%w: %s", err, failure.Body)
 			}
 		}
-		return nil, sent.Load(), failureCapture.wrap(err)
+		return nil, trip.sent.Load(), failureCapture.wrap(err)
 	}
 	// 同协议下响应可原样回给客户端, 仍需解析一次以取得用量并识别以 200 下发的失败终态。
 	failureCapture.response(response.Body, response.Headers.Get("Content-Type"))
 	parsed, err := outbound.TransformResponse(ctx, response)
 	if err != nil {
-		return nil, sent.Load(), failureCapture.wrap(fmt.Errorf("%w: %s", err, response.Body))
+		return nil, trip.sent.Load(), failureCapture.wrap(fmt.Errorf("%w: %s", err, response.Body))
 	}
 	if err := validateResponse(format, parsed); err != nil {
-		return nil, sent.Load(), failureCapture.wrap(fmt.Errorf("%w: %s", err, response.Body))
+		return nil, trip.sent.Load(), failureCapture.wrap(fmt.Errorf("%w: %s", err, response.Body))
 	}
-	return &upstreamResponse{body: slices.Clone(response.Body), header: response.Headers.Clone(), usage: parsed.Usage, failure: failureCapture}, sent.Load(), nil
+	return &upstreamResponse{body: slices.Clone(response.Body), header: response.Headers.Clone(), usage: parsed.Usage, failure: failureCapture}, trip.sent.Load(), nil
 }
 
 // sendPassthroughStream 暂存无输出启动事件, 直到可提交输出或合法成功终态; 此前失败仍可重试。
@@ -526,23 +531,14 @@ func (m *conversionMiddleware) OnOutboundLlmResponse(_ context.Context, response
 func sendConverted(ctx context.Context, format llm.APIFormat, raw *httpclient.Request, channel model.Channel, outbound transformer.Outbound, streaming bool) (*upstreamResponse, bool, error) {
 	inbound, _ := inboundForFormat(format)
 
-	httpClient, closeIdle, err := resolveUpstreamClient(channel, ctx)
+	httpClient, err := resolveUpstreamClient(ctx, channel)
 	if err != nil {
 		return nil, false, err
 	}
 	// 传输层上报必须在发起之前装好, 其后的失败一律算已发出。
 	failureCapture := newUpstreamFailureCapture(ctx, channel.ID, outbound.APIFormat(), upstreamRequestModel(raw))
-	httpClient, sent := trackUpstreamRoundTrip(httpClient, failureCapture)
+	httpClient, trip := trackUpstreamRoundTrip(httpClient, failureCapture)
 
-	// 流式响应要等消费方读完才能归还连接, 故只在提交流式结果那一处移交, 其余出口一律就地归还。
-	committed := false
-	if closeIdle != nil {
-		defer func() {
-			if !committed {
-				closeIdle()
-			}
-		}()
-	}
 	middleware := &conversionMiddleware{channel: channel, format: outbound.APIFormat(), clientFormat: format, clientUserAgent: raw.Headers.Get("User-Agent"), failure: failureCapture}
 	// A redirect would issue another HTTP request inside one Forward attempt.
 	// Keep the actual-send contract independent of both library retries and
@@ -563,15 +559,15 @@ func sendConverted(ctx context.Context, format llm.APIFormat, raw *httpclient.Re
 		if len(middleware.rawBody) > 0 {
 			err = fmt.Errorf("%w: %s", err, middleware.rawBody)
 		}
-		return failed, sent.Load(), failureCapture.wrap(err)
+		return failed, trip.sent.Load(), failureCapture.wrap(err)
 	}
 	if !streaming {
-		return &upstreamResponse{body: slices.Clone(result.Response.Body), usage: middleware.usage, failure: failureCapture}, sent.Load(), nil
+		return &upstreamResponse{body: slices.Clone(result.Response.Body), usage: middleware.usage, failure: failureCapture}, trip.sent.Load(), nil
 	}
 	if !middleware.observed.output {
 		if err := middleware.prefetchEmptyTail(); err != nil {
 			result.EventStream.Close()
-			return middleware.failedResponse(), sent.Load(), failureCapture.wrap(err)
+			return middleware.failedResponse(), trip.sent.Load(), failureCapture.wrap(err)
 		}
 	}
 
@@ -588,17 +584,17 @@ func sendConverted(ctx context.Context, format llm.APIFormat, raw *httpclient.Re
 		last, err := geminiState.inspect(format, event)
 		if err != nil {
 			events.Close()
-			return middleware.failedResponse(), sent.Load(), failureCapture.wrap(fmt.Errorf("%w: %s", err, event.Data))
+			return middleware.failedResponse(), trip.sent.Load(), failureCapture.wrap(fmt.Errorf("%w: %s", err, event.Data))
 		}
-		committed = true
 		return &upstreamResponse{events: events, first: cloneStartupEvent(event), last: last,
-			closeIdle: closeIdle, terminal: middleware.terminal, converted: middleware, geminiState: geminiState,
-			sourceComplete: middleware.terminal.complete, usage: middleware.observedUsage(), failure: failureCapture}, sent.Load(), nil
+			terminal: middleware.terminal, converted: middleware, geminiState: geminiState,
+			proxyStreamTail: trip.proxyStreamTail(channel),
+			sourceComplete:  middleware.terminal.complete, usage: middleware.observedUsage(), failure: failureCapture}, trip.sent.Load(), nil
 	}
 	err = events.Err()
 	events.Close()
 	if err == nil {
 		err = errors.New("upstream stream ended before first event")
 	}
-	return middleware.failedResponse(), sent.Load(), failureCapture.wrap(err)
+	return middleware.failedResponse(), trip.sent.Load(), failureCapture.wrap(err)
 }

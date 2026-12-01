@@ -1165,6 +1165,10 @@ func TestStreamConversionDeliveryAndConnections(t *testing.T) {
 					calls.Add(1)
 					w.Header().Set("Content-Type", "text/event-stream")
 					_, _ = io.WriteString(w, wire)
+					if mode == "success" {
+						w.(http.Flusher).Flush()
+						time.Sleep(25 * time.Millisecond)
+					}
 				}))
 				proxy.Config.ConnState = func(_ net.Conn, state http.ConnState) {
 					if state == http.StateNew {
@@ -1178,7 +1182,7 @@ func TestStreamConversionDeliveryAndConnections(t *testing.T) {
 				defer proxy.Close()
 				config := testRelayConfig(1)
 				config.ManualMaxAttempts = 1
-				group := startupGroup(t, protocol, model.GroupModeManual, config, proxy.URL)
+				group := startupGroup(t, protocol, model.GroupModeManual, config, "http://upstream.invalid")
 				detail, err := op.ChannelDetailGet(group.Items[0].ChannelID)
 				if err != nil {
 					t.Fatal(err)
@@ -1191,10 +1195,6 @@ func TestStreamConversionDeliveryAndConnections(t *testing.T) {
 				defer cancel()
 				writer := &startupDeliveryWriter{ResponseRecorder: httptest.NewRecorder(), mode: mode, terminal: conversionTerminal(direction.client.format), cancel: cancel}
 				startupEngine(direction.client).ServeHTTP(writer, compatRequest(t, group, direction.client.format, true, nil).WithContext(ctx))
-				awaitStartupSignal(t, closed)
-				if connections.Load() != 1 || closes.Load() != 1 || calls.Load() != 1 {
-					t.Fatalf("connection/send ownership: opened=%d closed=%d sent=%d", connections.Load(), closes.Load(), calls.Load())
-				}
 				state := compatState(t, group)
 				wantStatus, wantSuccess, wantFailures := StatusFailed, int64(0), 0
 				switch mode {
@@ -1216,11 +1216,20 @@ func TestStreamConversionDeliveryAndConnections(t *testing.T) {
 					t.Fatalf("client and source results were confused: %+v", state)
 				}
 				assertStartupStats(t, group.Items[0], wantSuccess, 1-wantSuccess)
+				wantCalls := int32(1)
 				if mode == "success" {
 					channel, _ := op.ChannelGet(group.Items[0].ChannelID)
 					if channel.InputToken != 3 || channel.OutputToken != 5 {
 						t.Fatalf("observed source usage lost or duplicated: %+v, want 3/5", channel.StatsMetrics)
 					}
+					next := httptest.NewRecorder()
+					startupEngine(direction.client).ServeHTTP(next, compatRequest(t, group, direction.client.format, true, nil).WithContext(ctx))
+					assertConvertedContent(t, direction, next.Body.String(), false)
+					wantCalls++
+				}
+				assertProxyStreamReleased(t, proxy.URL, closed)
+				if connections.Load() != 1 || closes.Load() != 1 || calls.Load() != wantCalls {
+					t.Fatalf("opened=%d closed=%d sends=%d want sends=%d", connections.Load(), closes.Load(), calls.Load(), wantCalls)
 				}
 			})
 		}

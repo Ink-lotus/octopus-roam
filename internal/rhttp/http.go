@@ -1,6 +1,7 @@
 package rhttp
 
 import (
+	"container/list"
 	"fmt"
 	"net"
 	"net/http"
@@ -18,16 +19,48 @@ var (
 	proxyClient    *http.Client // proxyClient 按应用设置代理地址构建的共享客户端。
 	proxyClientURL string       // proxyClientURL proxyClient 当前所用的代理地址, 设置变更时据此重建。
 	clientLock     sync.RWMutex
+
+	channelProxyLock    sync.Mutex
+	channelProxyClients = make(map[string]*list.Element)
+	channelProxyLRU     list.List
 )
 
-// New 返回按指定代理地址新建的客户端, 不缓存连接池。
-// 调用方用完必须 CloseIdleConnections: 否则本次请求留下的空闲连接会随被丢弃的 Transport 残留到 IdleConnTimeout 到期。
-// 地址支持 http, https, socks5, socks5h。
-func New(proxyURL string) (*http.Client, error) {
+const maxChannelProxyClients = 32
+
+type channelProxyEntry struct {
+	url    string
+	client *http.Client
+}
+
+// ChannelProxy 按完整的渠道代理地址（含认证信息）复用连接池。
+func ChannelProxy(proxyURL string) (*http.Client, error) {
 	if proxyURL == "" {
 		return nil, fmt.Errorf("proxy url is empty")
 	}
-	return newCustomProxyClient(proxyURL)
+	channelProxyLock.Lock()
+	if elem := channelProxyClients[proxyURL]; elem != nil {
+		channelProxyLRU.MoveToFront(elem)
+		client := elem.Value.(channelProxyEntry).client
+		channelProxyLock.Unlock()
+		return client, nil
+	}
+	client, err := newCustomProxyClient(proxyURL)
+	if err != nil {
+		channelProxyLock.Unlock()
+		return nil, err
+	}
+	channelProxyClients[proxyURL] = channelProxyLRU.PushFront(channelProxyEntry{proxyURL, client})
+	var evicted *http.Client
+	if channelProxyLRU.Len() > maxChannelProxyClients {
+		old := channelProxyLRU.Remove(channelProxyLRU.Back()).(channelProxyEntry)
+		delete(channelProxyClients, old.url)
+		evicted = old.client
+	}
+	channelProxyLock.Unlock()
+	if evicted != nil {
+		evicted.CloseIdleConnections()
+	}
+	return client, nil
 }
 
 // Proxy 返回按应用设置(setting key: proxy_url)代理地址构建的共享客户端。

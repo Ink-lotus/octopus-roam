@@ -94,9 +94,6 @@ func finishUpstreamFailureResponse(result *upstreamResponse) {
 		result.events.Close()
 		waitForStreamFinalization(result.events)
 	}
-	if result.closeIdle != nil {
-		result.closeIdle()
-	}
 	waitForStreamFinalization(result.finalize)
 }
 
