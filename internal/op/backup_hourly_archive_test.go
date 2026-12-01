@@ -3,9 +3,13 @@ package op
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/Ink-lotus/octopus-roam/internal/db"
 	"github.com/Ink-lotus/octopus-roam/internal/db/integrity"
@@ -182,5 +186,221 @@ func TestHourlyArchiveConversionKeepsIllegalInputRejected(t *testing.T) {
 		if _, _, err := ConvertLegacyHourlyBackup(d); err == nil {
 			t.Fatal("conversion accepted invalid input")
 		}
+	}
+}
+
+func nativeHourlyArchives(t *testing.T) []model.StatsHourlyArchive {
+	t.Helper()
+	var archives []model.StatsHourlyArchive
+	for _, dialect := range []string{"mysql", "postgres"} {
+		types := []string{"bigint", "text", "bigint", "bigint", "double", "double", "bigint", "bigint", "bigint"}
+		values := []any{int64(1145), []byte{0, 0xff}, nil, int64(9007199254740993), 0.125, 0.1, int64(7), int64(8), int64(9)}
+		if dialect == "postgres" {
+			types[4], types[5] = "real", "double precision"
+			values[4], values[5] = []byte{0x80, 0, 0, 0}, []byte{0x7f, 0xf8, 0, 0, 0, 0, 0, 0x45}
+		}
+		cells := make([]model.HourlyArchiveCell, len(values))
+		for i, column := range model.HourlyArchiveColumns() {
+			var err error
+			cells[i], err = model.NewServerHourlyArchiveCell(dialect+"-migration-18", column, types[i], values[i])
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		archive, err := model.NewHourlyArchive(dialect+"-migration-18", cells)
+		if err != nil || archive.Format != 2 {
+			t.Fatal("native archive fixture", err)
+		}
+		archives = append(archives, archive)
+	}
+	return archives
+}
+
+func TestHourlyArchiveFeatureVersionsAndReplay(t *testing.T) {
+	for _, format := range []string{"format1", "format2", "both"} {
+		for _, feature := range []string{"legacy", "key-cooldown", "webhook", "merge-v1-path", "gemini-channel", "gemini-grant", "all"} {
+			t.Run(format+"/"+feature, func(t *testing.T) {
+				if runRetiredSettingsIsolated(t) {
+					return
+				}
+				openRetiredSettingsDatabase(t)
+				source, _, err := ConvertLegacyHourlyBackup(hourlyArchiveDump(t))
+				if err != nil {
+					t.Fatal(err)
+				}
+				wantVersion := 1004
+				if format == "format2" {
+					source.StatsHourlyArchives = nil
+				}
+				if format != "format1" {
+					source.StatsHourlyArchives = append(source.StatsHourlyArchives, nativeHourlyArchives(t)...)
+					wantVersion = 1005
+				}
+				channel := &source.Channels[0]
+				channel.CooldownRules = []model.CooldownRule{}
+				if feature == "key-cooldown" || feature == "all" {
+					channel.CooldownRules = append(channel.CooldownRules, model.CooldownRule{ErrorCode: "429", CooldownSeconds: 120, Scope: model.CooldownScopeKey})
+					wantVersion = 1006
+				}
+				if feature == "webhook" || feature == "all" {
+					channel.CooldownRules = append(channel.CooldownRules, model.CooldownRule{ErrorCode: "503", CooldownSeconds: 60, Scope: model.CooldownScopeModel, NotifyWebhook: true})
+					wantVersion = 1006
+				}
+				if feature == "merge-v1-path" || feature == "all" {
+					channel.MergeV1Path = true
+					wantVersion = 1007
+				}
+				if feature == "gemini-channel" || feature == "all" {
+					channel.AllowedProtocols |= model.ProtocolGeminiContents
+					wantVersion = 1008
+				}
+				if feature == "gemini-grant" || feature == "all" {
+					source.ChannelGrants[0].Protocols |= model.ProtocolGeminiContents
+					wantVersion = 1008
+				}
+				source.Version = wantVersion
+				// Seed valid persisted archives independently of the importer so an
+				// import failure cannot mask the original export failure.
+				archives := source.StatsHourlyArchives
+				source.StatsHourlyArchives = nil
+				b03Import(t, source)
+				if err := db.GetDB().Create(&archives).Error; err != nil {
+					t.Fatal(err)
+				}
+				exported, err := DBExportAll(t.Context())
+				if err != nil {
+					t.Fatal("export with hourly archives", err)
+				}
+				if exported.Version != wantVersion || len(exported.StatsHourlyArchives) != len(archives) {
+					t.Fatalf("export version/count = %d/%d, want %d/%d", exported.Version, len(exported.StatsHourlyArchives), wantVersion, len(archives))
+				}
+				for _, archive := range archives {
+					if !slices.Contains(exported.StatsHourlyArchives, archive) {
+						t.Fatal("export altered archive content or identity")
+					}
+				}
+				if exported.Channels[0].AllowedProtocols != channel.AllowedProtocols || exported.Channels[0].MergeV1Path != channel.MergeV1Path || !reflect.DeepEqual(exported.Channels[0].CooldownRules, channel.CooldownRules) || !reflect.DeepEqual(exported.ChannelGrants, source.ChannelGrants) {
+					t.Fatal("export changed feature configuration")
+				}
+				const password = "synthetic-hourly-feature-password"
+				encrypted, err := EncryptBackup(exported, password)
+				if err != nil {
+					t.Fatal(err)
+				}
+				restored, err := DecryptBackup(encrypted, password)
+				if err != nil {
+					t.Fatal(err)
+				}
+				emptyPath := openRetiredSettingsDatabase(t)
+				for range 2 {
+					if _, err := DBImportIncremental(t.Context(), restored); err != nil {
+						t.Fatal("restore/replay with hourly archives", err)
+					}
+				}
+				if err := db.Close(); err != nil {
+					t.Fatal(err)
+				}
+				if err := db.InitDB("sqlite", emptyPath, false); err != nil {
+					t.Fatal(err)
+				}
+				if err := InitCache(); err != nil {
+					t.Fatal(err)
+				}
+				final, err := DBExportAll(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				exported.ExportedAt, final.ExportedAt = time.Time{}, time.Time{}
+				if !reflect.DeepEqual(exported, final) {
+					t.Fatal("encrypted restore, replay or restart changed the backup")
+				}
+			})
+		}
+	}
+}
+
+func TestHourlyArchiveGeminiInvalidInputAndRollback(t *testing.T) {
+	if runRetiredSettingsIsolated(t) {
+		return
+	}
+	openRetiredSettingsDatabase(t)
+	b03Import(t, b03Dump(100))
+	source, _, err := ConvertLegacyHourlyBackup(hourlyArchiveDump(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	source.StatsHourlyArchives = append(source.StatsHourlyArchives, nativeHourlyArchives(t)...)
+	source.Version = 1008
+	source.Channels[0].AllowedProtocols |= model.ProtocolGeminiContents
+	source.ChannelGrants[0].Protocols |= model.ProtocolGeminiContents
+	before := categoryBackupFingerprint(t)
+	assertRejected := func(t *testing.T, input *model.DBDump, reason string) {
+		t.Helper()
+		published := false
+		_, err := DBImportIncrementalAndPublish(t.Context(), input, func() { published = true })
+		if !errors.Is(err, ErrBackupInput) || !strings.Contains(err.Error(), reason) {
+			t.Fatalf("expected input rejection containing %q, got %v", reason, err)
+		}
+		if published || categoryBackupFingerprint(t) != before {
+			t.Fatal("rejected import changed existing data or published success")
+		}
+	}
+	for _, tc := range []struct {
+		name, reason string
+		edit         func(*model.DBDump)
+	}{
+		{"unknown-product", "product", func(d *model.DBDump) { d.Product = "foreign-product" }},
+		{"unknown-version", "unsupported", func(d *model.DBDump) { d.Version = 1009 }},
+		{"upstream-archives", "stats_hourly_archives", func(d *model.DBDump) { d.Product, d.Version = "", 5 }},
+		{"format2-minimum", "1005", func(d *model.DBDump) { d.Version = 1004 }},
+		{"corrupt-format1", "invalid or duplicate", func(d *model.DBDump) { d.StatsHourlyArchives[0].Payload += " " }},
+		{"corrupt-format2", "invalid or duplicate", func(d *model.DBDump) { d.StatsHourlyArchives[3].Payload += " " }},
+		{"duplicate-format1", "invalid or duplicate", func(d *model.DBDump) { d.StatsHourlyArchives = append(d.StatsHourlyArchives, d.StatsHourlyArchives[0]) }},
+		{"duplicate-format2", "invalid or duplicate", func(d *model.DBDump) { d.StatsHourlyArchives = append(d.StatsHourlyArchives, d.StatsHourlyArchives[3]) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := cloneBackupInput(source)
+			tc.edit(d)
+			assertRejected(t, d, tc.reason)
+		})
+	}
+	for version := 1000; version < 1008; version++ {
+		for _, field := range []string{"channel", "grant"} {
+			t.Run(fmt.Sprintf("legacy-%d-%s", version, field), func(t *testing.T) {
+				d := b03Dump(1)
+				d.Version = version
+				if field == "channel" {
+					d.Channels[0].AllowedProtocols |= model.ProtocolGeminiContents
+				} else {
+					d.ChannelGrants[0].Protocols |= model.ProtocolGeminiContents
+				}
+				if err := validateBackupFeatureFields(d); err == nil || !strings.Contains(err.Error(), "Gemini") {
+					t.Fatal("legacy content version did not reject Gemini bits", err)
+				}
+				assertRejected(t, d, "invalid backup feature configuration")
+			})
+		}
+	}
+	if err := db.GetDB().Exec("CREATE TRIGGER hourly_gemini_abort BEFORE INSERT ON stats_hourly_archives BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END").Error; err != nil {
+		t.Fatal(err)
+	}
+	published := false
+	if _, err := DBImportIncrementalAndPublish(t.Context(), source, func() { published = true }); !errors.Is(err, ErrBackupWrite) {
+		t.Fatal("expected archive write failure after validation", err)
+	}
+	if published || categoryBackupFingerprint(t) != before {
+		t.Fatal("archive write failure did not roll back or published success")
+	}
+	if err := db.GetDB().Exec("DROP TRIGGER hourly_gemini_abort").Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DBImportIncrementalAndPublish(t.Context(), source, func() { published = true }); err != nil || !published {
+		t.Fatal("valid 1008 archive import did not recover after rollback", err)
+	}
+	if err := db.GetDB().Exec("UPDATE stats_hourly_archives SET payload = 'synthetic corruption'").Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DBExportAll(t.Context()); err == nil {
+		t.Fatal("corrupt 1008 archive exported successfully")
 	}
 }

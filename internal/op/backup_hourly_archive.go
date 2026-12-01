@@ -8,8 +8,8 @@ import (
 )
 
 func validateHourlyArchives(d *model.DBDump) error {
-	if len(d.StatsHourlyArchives) > 0 && (d.Product != dumpProduct || d.Version < dbDumpVersion || d.Version > dbDumpChannelPathVersion) {
-		return fmt.Errorf("stats_hourly_archives requires backup version 1004 through 1007")
+	if len(d.StatsHourlyArchives) > 0 && (d.Product != dumpProduct || d.Version < dbDumpVersion || d.Version > dbDumpGeminiVersion) {
+		return fmt.Errorf("stats_hourly_archives requires backup version %d through %d", dbDumpVersion, dbDumpGeminiVersion)
 	}
 	seen := map[string]bool{}
 	for _, row := range d.StatsHourlyArchives {
