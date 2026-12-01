@@ -12,7 +12,23 @@
 
 Octopus Roam is a fork of [bestruirui/octopus](https://github.com/bestruirui/octopus) v0.13.6.
 
+The features and usage below describe the current source for **v0.1.7**, which is in preparation. The latest stable release is **v0.1.6**; Quick Start uses its published artifacts. New capabilities such as native Gemini require the current source.
+
 ## ✨ Features
+
+### Added and Enhanced Features
+
+- 🔄 **Native Gemini Protocol** — Support content generation, streaming, function calls and model discovery, with bidirectional conversion to OpenAI Chat, Responses and Anthropic Messages.
+- 🛡️ **Routing and Health Protection** — Configure fixed intervals or exponential backoff, track member health across requests, and use recovery probes and manual switching in failover mode.
+- ⏱️ **Model, Key and Channel Cooldowns** — Set cooldown rules based on upstream error codes or keywords, targeting a model, an individual key or an entire channel.
+- 🚦 **Channel Concurrency Control** — Limit concurrent requests per channel with a queue shared across keys and groups.
+- 🔃 **Automated Model Maintenance** — Enable scheduled refreshes, share bulk refresh progress across pages, and synchronize group members.
+- 🎛️ **Visual Model Filtering** — Combine include/exclude conditions with AND/OR, or edit regular expressions directly.
+- 🧩 **Codex Model Catalog** — Serve official model metadata for the client's version, filtered by gateway groups and API key permissions.
+- 🔔 **Webhook Notifications** — Receive failure, recovery and rule cooldown notifications with customizable templates.
+- 📁 **Platform Categories** — Organize model groups into persistent categories with filtering and collapsible sections.
+- 🔐 **Encrypted Backups** — Export and restore configuration data with a separate passphrase, with reference and configuration conflict checks during import.
+- 🪟 **Native Windows Management** — Start and stop the service from a menu, enable startup at login, and use a native update helper.
 
 ### Retained Upstream Features
 
@@ -27,31 +43,19 @@ Octopus Roam is a fork of [bestruirui/octopus](https://github.com/bestruirui/oct
 - 📦 **Lightweight Single-Binary Deployment** - Run as a single binary with no external runtime dependencies
 - 🗄️ **Database Drivers** - SQLite, MySQL and PostgreSQL; official support targets use SQLite
 
-### Added Features
-
-- 🔃 **Shared Bulk Refresh** - One task across the channel and group pages, covering enabled channels that follow global updates regardless of display filters
-- 🎛️ **Channel Compatibility Options** - Optionally remove explicit Responses history references while preserving client-provided history, or restrict custom headers to model discovery; both default to off
-- ⏱️ **Custom Cooldown Rules** - Optional model or channel cooldowns based on upstream errors
-- 📁 **Platform Categories** - Persisted, manually assigned categories with filtering and collapsible group lists
-- 🛡️ **Retry and Health Protection** - Fixed intervals or exponential backoff and health tracking across requests; streaming requests are not replayed after the response has started
-- 🚦 **Channel Concurrency Control** - Per-channel concurrency limits and a request queue shared across groups
-- 🔔 **Webhook Notifications** - Group failure and recovery notifications with customizable templates
-- 🔐 **Encrypted Backups** - Protect backups with a separate passphrase and export or restore channels, groups, cooldown rules, categories and other data
-- 🪟 **Native Windows Management** - Menu-based start and stop, automatic startup at login and a native update helper
-
 ## Support scope
 
-Supported deployments are the native Windows amd64 application with SQLite, and the Linux amd64 image with SQLite on a Linux amd64 host running Docker Engine, including Compose. The first Linux application acceptance run passed on the C02 development build from commit `9a7ed524bf763bc776ef291a0998aeb715700ad4`; each v0.1.6 candidate and publication run must still validate its own artifacts. See the [exact inputs and acceptance scope](docs/reference/support.md). WSL2 / WSL Containers is expected to be compatible and is not a separate required release test environment.
+Official support targets are the native Windows amd64 application with SQLite, and the Linux amd64 image with SQLite on a Linux amd64 host running Docker Engine, including Compose. WSL2 / WSL Containers is expected to be compatible.
 
-Published versions retain their original support statements and acceptance records; see the [v0.1.2 release notes](docs/releases/v0.1.2.md). Native Linux, macOS and Android builds and other image architectures remain experimental. MySQL/PostgreSQL functionality and tests remain available outside the official support scope. All 11 program ZIPs, four image architectures and corresponding source remain available. See the [current support matrix and acceptance status](docs/reference/support.md).
+Native Linux, macOS and Android builds and other image architectures are experimental. MySQL/PostgreSQL functionality and tests remain available outside the official support scope. See the [support matrix and acceptance status](docs/reference/support.md) and the [documentation index](docs/README.md) for deployment, backup and upgrade guides.
 
 ## 🚀 Quick Start
 
-The instructions below describe the **v0.1.6** delivery layout. Before installation, confirm that this version is publicly available in this repository's Releases and verify its checksums. Candidate artifacts are for isolated acceptance. When upgrading from v0.1.0, follow the [current upgrade guide](docs/reference/upgrade-r1.md). The first Windows migration from the old layout requires manually updating both the executable and cmd entry.
+The instructions below use published **v0.1.6** artifacts; verify their checksums before installation. New features being prepared for v0.1.7 require a build from the current source. When upgrading from v0.1.0, follow the [current upgrade guide](docs/reference/upgrade-r1.md). The first Windows migration from the old layout requires manually updating both the executable and cmd entry.
 
 ### 🐳 Linux amd64 / Docker Engine
 
-Use the verified **v0.1.6** image after it is published. On a Linux amd64 host with Docker Engine installed, create a dedicated data directory on a Linux filesystem and start a new instance:
+On a Linux amd64 host with Docker Engine installed, create a dedicated data directory on a Linux filesystem and start a new instance with the v0.1.6 image:
 
 ```bash
 mkdir ./octopus-roam-data
@@ -276,45 +280,83 @@ All configuration options can be overridden via environment variables using the 
 
 ### 📡 Channel Management
 
-Channels are the basic configuration units for connecting to LLM providers.
+Channels hold a provider's address, upstream keys, protocol choices and model grants.
 
-**Base URL Guide:**
+The gateway builds request URLs from the Base URL and the selected provider's protocol paths:
 
-The program automatically appends the API version and endpoint path based on the channel type. You only need to provide the service root URL:
+| Protocol | Default Path | Example Base URL |
+| --- | --- | --- |
+| OpenAI Chat | `/v1/chat/completions` | `https://api.openai.com` |
+| OpenAI Responses | `/v1/responses` | `https://api.openai.com` |
+| Anthropic Messages | `/v1/messages` | `https://api.anthropic.com` |
+| Gemini | `/v1beta/models/{model}:generateContent` | `https://generativelanguage.googleapis.com` |
 
-| Channel Type | Auto-appended Path | Base URL | Full Request URL Example |
-|--------------|-------------------|----------|--------------------------|
-| OpenAI Chat | `/v1/chat/completions` | `https://api.openai.com` | `https://api.openai.com/v1/chat/completions` |
-| OpenAI Responses | `/v1/responses` | `https://api.openai.com` | `https://api.openai.com/v1/responses` |
-| Anthropic | `/v1/messages` | `https://api.anthropic.com` | `https://api.anthropic.com/v1/messages` |
+Effective protocol paths are shown as read-only, copyable values in the channel form. When creating a channel or changing its address, a trailing `/v1` in the Base URL is combined with an endpoint's leading `/v1`. Reverse-proxy prefixes and other version segments are preserved. Existing channels retain their address behavior when only the name, protocol switches or trailing slash changes.
 
-Protocol paths are editable per channel. Gemini providers must expose an OpenAI-compatible endpoint; native Gemini requests are not supported by this fork.
+#### Native Gemini
 
-### Independent routing, automation, and backups
+Choose the Google Gemini preset, enter the upstream API key and fetch its models. Gemini Developer API supports ordinary generation, SSE, function calls and paginated model discovery, with native passthrough and bidirectional conversion to OpenAI Chat, Responses and Anthropic Messages. Streaming uses `streamGenerateContent?alt=sse`; model discovery uses `/v1beta/models`. Existing channels and restored legacy backups require an explicit Gemini protocol selection.
 
-Global channel updates default to off; the interval defaults to 1440 minutes and automatic group additions to off. Channels follow global updates unless explicitly opted out; opted-out channels are excluded from automatic updates and bulk refresh. A concurrency limit of `0` is unlimited; positive limits share capacity across keys and groups, including the full lifetime of a stream.
+The current integration uses Developer API keys. Vertex AI, Interactions API and an Other/custom-path Gemini entry are outside its scope. See [Gemini client integration](#gemini) for the gateway endpoints.
 
-All keys must refresh successfully before model changes commit. A successful empty response removes obsolete models and group members while preserving the channel and group. Keyword matching is the default; exact matching excludes suffix variants. Applying global routing defaults preserves each group's manual/failover mode, members, order, and active selection.
+#### Channel Compatibility Options
 
-The channel and group pages share one bulk refresh task and progress display. It selects enabled channels that follow global updates, rechecks before probing, and normally skips channels disabled, deleted, opted out, or already being refreshed while waiting. Switching pages does not stop it and repeated clicks do not start another task. Group search and category filters do not narrow its targets. Explicit single-channel refresh keeps its existing behavior; requests already sent cannot be recalled, and reloading the browser does not resume the task.
+- **Responses history cleanup** removes only the top-level `previous_response_id` and first-level `input` entries of type `item_reference`. It preserves other client-provided history, tool associations, IDs and encrypted content. The client must supply the required history; see the [history contract](docs/reference/responses-history-cleanup.md).
+- **Custom headers for model discovery only** limits the channel's custom headers to model discovery and refresh.
 
-In channel advanced settings, add cooldown rules only when needed. Each rule has an exact HTTP status/upstream code or type, a plain-text keyword, an integer duration in seconds (`1..2147483647`), a model/key/channel scope, and an optional Webhook notification. At least one matching condition is required; filling both uses AND. Keywords ignore English letter case and inspect the bounded upstream error message (up to 4096 UTF-8 bytes), without regex or scripts. Empty rules preserve existing retry and member backoff behavior.
+Both options default to off and are saved with the channel.
 
-Model scope covers the actual upstream model on that channel across keys, protocol grants and groups; key scope covers all models using that key on the same channel without affecting other keys; channel scope covers the whole channel. Multiple cooldown sources use the latest deadline. Only actual Relay upstream failures trigger rules, including streamed errors within HTTP 200; normal output, prompts, client cancellation and model-list probes do not. Success and refresh do not clear a rule cooldown. Waiting releases channel capacity, and the existing member-cooldown release action does not clear shared rule cooldowns. Rules persist, while active timers reset on process restart and are not backed up. Rule or outbound connection/credential changes invalidate old rule state; display names and categories do not.
+### 🛡️ Routing and Health Protection
 
-Rules missing `notify_webhook` default to off. Notifications fire for a new cooldown period; extending an active deadline does not send another notification. Existing Webhook templates retain the failure-sample configuration check, and the final JSON is checked before delivery. To receive cooldown events, an old custom template needs a valid `cooldown` branch; the new default template includes one.
+Configure fixed intervals or exponential backoff, attempt limits and response timeouts. Manual and failover modes retain their own settings. Global routing defaults can also be applied to existing groups while preserving their mode, members, order and current selection.
 
-Global and channel model filters share a visual dialog with keep/exclude, exact/prefix/suffix/contains matches and AND/OR conditions. Unrecognized handwritten expressions keep their original value; switching to visual editing clears only the draft, and cancel preserves the saved expression. External expression previews grow with content from one line up to 144px, then scroll internally. The dialog retains editable condition rows and explicit expression editing. Actual-model previews and sample tests are outside this release.
+Member health is tracked across requests, with cooldowns and recovery probes. In failover mode, you can manually select another available member or release a member cooldown. Streaming requests can retry before the response starts; once it has started, they are not replayed.
 
-Channel advanced settings can remove only the top-level `previous_response_id` and first-level `input` items of type `item_reference` from outbound Responses requests, preserving all other client-provided history, IDs and encrypted content. The separate custom-header option limits all channel custom headers to model discovery and refresh. Both default to off and persist with the channel. See the [history contract](docs/reference/responses-history-cleanup.md) and [v0.1.6 notes](docs/releases/v0.1.6.md).
+Logs show attempts, retries, errors, the next retry countdown, channel health and the selected channel key's name. Active requests stay at the top, and filters separate running, successful, failed and canceled requests.
 
-Backups require a separate password of at least 12 characters and download as encrypted JSON. Keep it separately: it cannot be recovered. Export uses authenticated `POST /api/v1/setting/export` with the password in the JSON body; the former GET returns 405. v0.1.6 exports content **1006** when any rule uses key scope or enables `notify_webhook`, including backups with format 1/2 hourly archives. Without extended rules, exports retain **1004** unless a native MySQL/PostgreSQL format 2 archive requires **1005**. The encrypted container remains **1**. Product content 1000–1006 and audited unmarked upstream formats 0/5 are accepted; unmarked 6 and unknown identities remain rejected. Conflicting configurations, credentials or unique keys reject an incremental import with 409. Compatible replay preserves the documented local state. Use an empty instance for complete restoration; see the [integrity contract](docs/reference/backup-integrity.md).
+### 🚦 Channel Concurrency Control
 
-v0.1.4 added SQLite migration 18; v0.1.5 extends it to MySQL and PostgreSQL. It archives legacy hourly rows with `hour >= 24` before removing them from active statistics, fixing the v0.1.3 startup failure. It preserves original values without summing or assigning them to another hour. Archives are included in encrypted backups and empty-instance restoration. MySQL/PostgreSQL remain outside the official support scope and require the documented schema and metadata permissions. Old encrypted backups containing invalid hours require the explicit offline `backup-convert-hourly` command; see [hourly recovery](docs/reference/hourly-statistics-recovery.md).
+A channel limit of `0` is unlimited. A positive limit shares capacity and a FIFO queue across all keys and groups using that channel. Streaming requests occupy capacity until they finish; the UI shows active and waiting requests.
 
-Save the old executable, configuration and complete database snapshot before upgrading. Content 1004 requires v0.1.4 or a later compatible release; content 1005 requires v0.1.5 or a later compatible release; content 1006 requires v0.1.6 or a later compatible release. v0.1.5 and earlier cannot restore 1006, and changing the version number does not make it compatible. The old program is not promised to read the migrated database. Rollback restores the pre-upgrade snapshot and loses data added after that snapshot. The [upgrade guide](docs/reference/upgrade-r1.md) explains the first Windows migration, incremental import, defaults and troubleshooting.
+Channels with the same dedicated proxy configuration reuse connections. Stream cleanup after a successful terminal event is bounded so that a slow upstream tail cannot hold capacity indefinitely.
 
-The Settings page checks only the Octopus Roam release source. Stable builds update only to a higher stable version; an official RC may update to a later RC or the corresponding stable version. Development and local builds show their status without inferring an upgrade order. A candidate is downloaded into an isolated directory and must match the same release's `SHA256SUMS` before replacement. The running program, configuration, database, and backup directories are kept separate. Container deployments are upgraded by replacing the image and restarting the container; the program is not replaced from inside the container.
+### 🔃 Automated Model Maintenance
+
+Scheduled channel updates default to off, with a default interval of 1440 minutes. Automatic additions to matching groups are also off by default. Channels follow global updates unless opted out; opting out excludes them from scheduled updates and bulk refresh.
+
+Model changes commit only after all enabled keys refresh successfully. A successful empty result clears obsolete models and members while preserving channel and group entities. Keyword matching is the default; exact matching excludes suffix variants. Automatic additions populate matching existing groups.
+
+The channel and group pages share one bulk refresh task and progress display. It covers enabled channels that follow global updates, regardless of search or category filters. Switching pages keeps it running, and repeated clicks do not start another task. Eligibility is checked again before each channel is probed; reloading the browser does not resume the task. Explicit single-channel refresh remains available.
+
+### 🎛️ Visual Model Filtering
+
+Global and channel filters share a visual editor with include/exclude conditions, exact/prefix/suffix/contains matching and AND/OR combinations. You can also edit regular expressions directly.
+
+If a handwritten expression cannot be converted into conditions, switching to visual editing clears only the draft; canceling preserves the saved value. Channel changes are committed when the channel is saved. The preview shows the expression; actual-model previews and sample tests are not currently included.
+
+### ⏱️ Cooldown Rules and Webhook Notifications
+
+Optional channel rules match an exact HTTP status or upstream error code/type, a case-insensitive text keyword, or both using AND. Each rule sets a duration and scope; an empty rule list retains the existing retry behavior.
+
+| Scope | Affected Requests |
+| --- | --- |
+| Model | The actual upstream model on that channel, across keys and groups |
+| Key | All models using that key on the same channel |
+| Channel | All models and keys on that channel |
+
+Only actual upstream Relay failures trigger rules, including errors inside an HTTP 200 stream. Model discovery and client cancellation do not trigger them. Overlapping cooldowns use the latest deadline; successful requests and model refreshes do not clear them. Waiting releases channel capacity. Releasing a member cooldown does not clear a shared rule cooldown. Rule configuration persists and is backed up; active timers reset on restart.
+
+Webhook targets support configurable failure thresholds, templates and test delivery. Notifications cover group failure and recovery, plus optional rule cooldown events. Rule notifications default to off and fire once per new cooldown period; extending an active cooldown does not send another notification. The default template supports cooldown events; older custom templates need a valid `cooldown` branch.
+
+### 🔐 Backups, Recovery and Upgrades
+
+Backups use a separate passphrase of at least 12 characters and download as encrypted JSON. Keep the passphrase separately: it cannot be recovered. Exports include channels, keys, groups, categories, cooldown rules and other persistent data. Complete restoration uses an empty instance; incremental imports check references and reject conflicting configurations or credentials as a whole.
+
+The current v0.1.7 source accepts this product's content versions 1000–1008 and audited unmarked upstream formats 0/5. Exports select the required content version from the features in use. Gemini configurations can coexist with both hourly archive formats. See the [backup integrity and compatibility rules](docs/reference/backup-integrity.md) for the full matrix.
+
+**v0.1.6 and earlier cannot restore content versions 1007/1008**, used by the new channel path handling and Gemini support. Before upgrading, retain the old program, configuration and a complete database snapshot. Rollback uses that snapshot and loses data added afterward; editing a backup version number does not make it compatible. Legacy hourly statistics and offline backup conversion are covered in [hourly recovery](docs/reference/hourly-statistics-recovery.md).
+
+The Settings page checks Octopus Roam's own release source. Stable builds update to higher stable versions; official RCs can update to a higher RC or the corresponding stable version. Update archives are checked against the same release's `SHA256SUMS`. Windows uses the native update helper; containers are upgraded by replacing the image. See [local deployment](docs/reference/local-deployment.md) and the [upgrade guide](docs/reference/upgrade-r1.md) for installation, the first Windows migration and recovery steps.
 
 ---
 
@@ -389,6 +431,18 @@ completion = client.chat.completions.create(
 )
 print(completion.choices[0].message.content)
 ```
+
+### Gemini
+
+Use the gateway API root `http://127.0.0.1:8080/v1beta` and put your gateway API key in the `x-goog-api-key` header. Replace `{group}` with a configured group name:
+
+| Operation | Method and Path |
+| --- | --- |
+| List available groups | `GET /v1beta/models` |
+| Generate content | `POST /v1beta/models/{group}:generateContent` |
+| Stream content | `POST /v1beta/models/{group}:streamGenerateContent?alt=sse` |
+
+Requests use Gemini `contents` and `parts`, including function calls and their results. Group routing selects a native Gemini upstream or converts to another supported protocol. This entry requires the current source for v0.1.7.
 
 ### Claude Code
 
