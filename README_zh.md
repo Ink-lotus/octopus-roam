@@ -12,7 +12,7 @@
 
 Octopus Roam 是从 [bestruirui/octopus](https://github.com/bestruirui/octopus) v0.13.6 的分叉。
 
-本页特性与功能说明面向正在准备的 **v0.1.7**，当前正式版为 **v0.1.6**。Gemini 原生协议等新能力需要当前源码；快速开始使用 v0.1.6 的已发布产物。
+本页特性与功能说明面向正在准备的 **v0.1.7**，当前正式版为 **v0.1.6**。下方 v0.1.7 安装示例须等该版本及配套产物公开后使用，并先核验哈希。
 
 ## ✨ 特性
 
@@ -51,11 +51,11 @@ Linux 原生程序、macOS、Android 和其他架构镜像为实验性构建；M
 
 ## 🚀 快速开始
 
-下列步骤使用已发布的 **v0.1.6** 产物，安装前请核验摘要。v0.1.7 发布准备中的新功能需使用当前源码构建。从 v0.1.0 升级时按[当前升级说明](docs/reference/upgrade-r1.md)操作，Windows 旧布局首次迁移需要同时手动更新 exe 和 cmd。
+下列示例统一使用 **v0.1.7**。安装前须确认这个准确版本已公开，按同一 Release 的清单核验 ZIP 哈希或镜像 digest；本说明不表示发布或实际产物验收已经完成。从 v0.1.0 升级时按[当前升级说明](docs/reference/upgrade-r1.md)操作，Windows 旧布局首次迁移需要同时手动更新 exe 和 cmd。
 
 ### 🐳 Linux amd64 / Docker Engine
 
-在已安装 Docker Engine 的 Linux amd64 主机上，为全新实例选择 Linux 文件系统中的专用数据目录，并使用 v0.1.6 镜像启动：
+在已安装 Docker Engine 的 Linux amd64 主机上，为全新实例选择 Linux 文件系统中的专用数据目录，并使用 v0.1.7 镜像启动：
 
 ```bash
 mkdir ./octopus-roam-data
@@ -63,7 +63,7 @@ docker run --detach --name octopus-roam \
   --publish 127.0.0.1:8080:8080 \
   --volume "$(pwd)/octopus-roam-data:/app/data" \
   --env PUID="$(id -u)" --env PGID="$(id -g)" \
-  ghcr.io/ink-lotus/octopus-roam:v0.1.6-amd64
+  ghcr.io/ink-lotus/octopus-roam:v0.1.7-amd64
 ```
 
 数据保存在宿主目录。示例让应用使用当前 Linux 用户的 UID/GID，并仅在宿主回环地址 `http://127.0.0.1:8080` 提供访问；远程主机可通过 SSH 端口转发访问。首次登录后修改默认密码。已有部署按[升级与恢复步骤](docs/reference/upgrade-r1.md)操作，保留原数据和权限设置。
@@ -75,7 +75,7 @@ docker run --detach --name octopus-roam \
 全新实例选择 Docker run 或 Compose 中的一种启动方式。Compose 文件要求显式的已发布标签，在其所在目录的 Linux shell 中运行：
 
 ```bash
-export OCTOPUS_ROAM_VERSION='v0.1.6-amd64'
+export OCTOPUS_ROAM_VERSION='v0.1.7-amd64'
 docker compose config --quiet
 docker compose up -d
 ```
@@ -85,7 +85,7 @@ docker compose up -d
 
 ### 📦 从 Release 下载
 
-从 [v0.1.6](https://github.com/Ink-lotus/octopus-roam/releases/tag/v0.1.6) 下载 [Windows amd64 ZIP](https://github.com/Ink-lotus/octopus-roam/releases/download/v0.1.6/octopus-roam-windows-amd64.zip)（其他平台 ZIP 为实验性）和 [SHA256SUMS](https://github.com/Ink-lotus/octopus-roam/releases/download/v0.1.6/SHA256SUMS)，核对哈希后完整解压到固定目录。同一 Release 提供[对应源码](https://github.com/Ink-lotus/octopus-roam/releases/download/v0.1.6/octopus-roam-source-v0.1.6.zip)、原始声明和重建说明。
+从 [v0.1.7](https://github.com/Ink-lotus/octopus-roam/releases/tag/v0.1.7) 下载 [Windows amd64 ZIP](https://github.com/Ink-lotus/octopus-roam/releases/download/v0.1.7/octopus-roam-windows-amd64.zip)（其他平台 ZIP 为实验性）和 [SHA256SUMS](https://github.com/Ink-lotus/octopus-roam/releases/download/v0.1.7/SHA256SUMS)，核对哈希后完整解压到固定目录。同一 Release 提供[对应源码](https://github.com/Ink-lotus/octopus-roam/releases/download/v0.1.7/octopus-roam-source-v0.1.7.zip)、原始声明和重建说明。
 
 **Windows：**双击 `octopus-roam.cmd`，输入序号即可操作，无需输入命令：
 
@@ -94,7 +94,7 @@ docker compose up -d
 3. 关闭服务。
 4. 关闭服务并关闭开机自启。
 
-首次启动自动创建配置和数据目录，默认管理地址为 `http://127.0.0.1:8080`；已有配置会继续使用。登录自启在当前 Windows 用户登录后生效。关闭菜单窗口后服务仍在后台运行；停止服务请选择 `3` 或 `4`。v0.1.6 使用单 cmd 入口和 exe 原生控制，登录自启通过计划任务实现。已发布的 v0.1.0 仍须保留 `windows` 支持文件；首次迁移到原生布局须同时手动更新 exe 和 cmd，见[迁移说明](docs/reference/local-deployment.md#从旧脚本布局迁移)。
+首次启动自动创建配置和数据目录，默认管理地址为 `http://127.0.0.1:8080`；已有配置会继续使用。登录自启在当前 Windows 用户登录后生效。关闭菜单窗口后服务仍在后台运行；停止服务请选择 `3` 或 `4`。v0.1.7 使用单 cmd 入口和 exe 原生控制，登录自启通过计划任务实现。已发布的 v0.1.0 仍须保留 `windows` 支持文件；首次迁移到原生布局须同时手动更新 exe 和 cmd，见[迁移说明](docs/reference/local-deployment.md#从旧脚本布局迁移)。
 
 **Linux / macOS 等原生实验性构建：**在解压目录运行；原生进程升级与恢复尚未完成正式验收：
 
@@ -121,7 +121,7 @@ go run . start
 
 > 💡 **提示**：前端构建产物会被嵌入到 Go 二进制文件中，所以必须先构建前端再启动后端。
 
-离线准备本地构建可使用 `pwsh -NoProfile -File scripts/build-local.ps1`，默认版本为 `v0.1.6-local.<时间戳>`。脚本只写入新的 `build/release-local/` 目录，使用已有缓存；缺少第三方许可证报告时会明确标记。正式材料另按[发布合同](docs/reference/release-ci.md)生成。
+离线准备本地构建可使用 `pwsh -NoProfile -File scripts/build-local.ps1`，默认版本为 `v0.1.7-local.<时间戳>`。脚本只写入新的 `build/release-local/` 目录，使用已有缓存；缺少第三方许可证报告时会明确标记。正式材料另按[发布合同](docs/reference/release-ci.md)生成。
 
 本地部署验收建议使用仓库外的独立运行目录，放置程序、配置、数据库及日志；见[本地部署说明](docs/reference/local-deployment.md)。
 

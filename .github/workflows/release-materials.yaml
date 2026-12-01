@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Exact reviewed version: v0.1.6-rc.N (positive N, no leading zero) or v0.1.6'
+        description: 'Exact reviewed version: v0.1.7-rc.N (positive N, no leading zero) or v0.1.7'
         required: true
         type: string
       commit:

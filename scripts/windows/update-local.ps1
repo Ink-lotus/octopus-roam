@@ -41,7 +41,7 @@ try {
             Copy-Item -LiteralPath (Join-Path $sourceDirectory $entry) -Destination $buildSource -Recurse
         }
         Copy-Item -LiteralPath (Join-Path $sourceDirectory 'static\static.go') -Destination $staticDirectory
-        $version = 'v0.1.6-local.' + (Get-Date -Format 'yyyyMMddHHmmss')
+        $version = 'v0.1.7-local.' + (Get-Date -Format 'yyyyMMddHHmmss')
         $savedFrontendVersion = $env:VITE_APP_VERSION
         try {
             $env:VITE_APP_VERSION = $version

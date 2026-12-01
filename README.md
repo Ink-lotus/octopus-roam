@@ -12,7 +12,7 @@
 
 Octopus Roam is a fork of [bestruirui/octopus](https://github.com/bestruirui/octopus) v0.13.6.
 
-The features and usage below describe the current source for **v0.1.7**, which is in preparation. The latest stable release is **v0.1.6**; Quick Start uses its published artifacts. New capabilities such as native Gemini require the current source.
+The features and usage below describe the current source for **v0.1.7**, which is in preparation. The latest stable release is **v0.1.6**. The v0.1.7 installation examples below become usable only after its Release and matching artifacts are public; verify their hashes first.
 
 ## ✨ Features
 
@@ -51,11 +51,11 @@ Native Linux, macOS and Android builds and other image architectures are experim
 
 ## 🚀 Quick Start
 
-The instructions below use published **v0.1.6** artifacts; verify their checksums before installation. New features being prepared for v0.1.7 require a build from the current source. When upgrading from v0.1.0, follow the [current upgrade guide](docs/reference/upgrade-r1.md). The first Windows migration from the old layout requires manually updating both the executable and cmd entry.
+These examples target **v0.1.7**. Before installing, confirm that this exact Release is public and verify its ZIP checksums or image digest against the release manifests. These instructions do not report publication or completed artifact acceptance. When upgrading from v0.1.0, follow the [current upgrade guide](docs/reference/upgrade-r1.md). The first Windows migration from the old layout requires manually updating both the executable and cmd entry.
 
 ### 🐳 Linux amd64 / Docker Engine
 
-On a Linux amd64 host with Docker Engine installed, create a dedicated data directory on a Linux filesystem and start a new instance with the v0.1.6 image:
+On a Linux amd64 host with Docker Engine installed, create a dedicated data directory on a Linux filesystem and start a new instance with the v0.1.7 image:
 
 ```bash
 mkdir ./octopus-roam-data
@@ -63,7 +63,7 @@ docker run --detach --name octopus-roam \
   --publish 127.0.0.1:8080:8080 \
   --volume "$(pwd)/octopus-roam-data:/app/data" \
   --env PUID="$(id -u)" --env PGID="$(id -g)" \
-  ghcr.io/ink-lotus/octopus-roam:v0.1.6-amd64
+  ghcr.io/ink-lotus/octopus-roam:v0.1.7-amd64
 ```
 
 Data persists in the host directory. The example maps the application user to your Linux UID/GID and listens on the host's loopback address at `http://127.0.0.1:8080`; use SSH port forwarding to access a remote host. Change the default password after first login. For an existing deployment, follow the [upgrade and recovery steps](docs/reference/upgrade-r1.md) and retain its data and permission settings.
@@ -75,7 +75,7 @@ In the repository's `docker-compose.yml`, replace `/path/to/data` with the absol
 For a new instance, choose either Docker run or Compose. The Compose file requires an explicit published tag; from its directory in a Linux shell, run:
 
 ```bash
-export OCTOPUS_ROAM_VERSION='v0.1.6-amd64'
+export OCTOPUS_ROAM_VERSION='v0.1.7-amd64'
 docker compose config --quiet
 docker compose up -d
 ```
@@ -85,7 +85,7 @@ The stable release updates `latest`; RC releases do not. Use an exact published 
 
 ### 📦 Download from Release
 
-Download the [Windows amd64 ZIP](https://github.com/Ink-lotus/octopus-roam/releases/download/v0.1.6/octopus-roam-windows-amd64.zip), or an experimental ZIP for another platform, and [SHA256SUMS](https://github.com/Ink-lotus/octopus-roam/releases/download/v0.1.6/SHA256SUMS) from [v0.1.6](https://github.com/Ink-lotus/octopus-roam/releases/tag/v0.1.6), verify the checksum, and extract the entire archive into a permanent folder. The same release includes [corresponding source](https://github.com/Ink-lotus/octopus-roam/releases/download/v0.1.6/octopus-roam-source-v0.1.6.zip), original notices and rebuild instructions.
+Download the [Windows amd64 ZIP](https://github.com/Ink-lotus/octopus-roam/releases/download/v0.1.7/octopus-roam-windows-amd64.zip), or an experimental ZIP for another platform, and [SHA256SUMS](https://github.com/Ink-lotus/octopus-roam/releases/download/v0.1.7/SHA256SUMS) from [v0.1.7](https://github.com/Ink-lotus/octopus-roam/releases/tag/v0.1.7), verify the checksum, and extract the entire archive into a permanent folder. The same release includes [corresponding source](https://github.com/Ink-lotus/octopus-roam/releases/download/v0.1.7/octopus-roam-source-v0.1.7.zip), original notices and rebuild instructions.
 
 **Windows:** double-click `octopus-roam.cmd` and choose a numbered option:
 
@@ -94,7 +94,7 @@ Download the [Windows amd64 ZIP](https://github.com/Ink-lotus/octopus-roam/relea
 3. Stop the service.
 4. Stop the service and disable automatic startup.
 
-The first start creates the configuration and data directories automatically. The default management address is `http://127.0.0.1:8080`; existing configuration is preserved. Closing the menu leaves the service running; choose `3` or `4` to stop it. v0.1.6 uses one cmd entry and native executable commands, with a per-user scheduled logon task. Published v0.1.0 packages still require their `windows` support folder. The first migration to the native layout requires manually updating both the executable and cmd entry; see the [migration instructions](docs/reference/local-deployment.md#从旧脚本布局迁移).
+The first start creates the configuration and data directories automatically. The default management address is `http://127.0.0.1:8080`; existing configuration is preserved. Closing the menu leaves the service running; choose `3` or `4` to stop it. v0.1.7 uses one cmd entry and native executable commands, with a per-user scheduled logon task. Published v0.1.0 packages still require their `windows` support folder. The first migration to the native layout requires manually updating both the executable and cmd entry; see the [migration instructions](docs/reference/local-deployment.md#从旧脚本布局迁移).
 
 **Experimental native Linux / macOS and other builds:** run in the extracted directory; native process upgrade and recovery remain unvalidated:
 
@@ -121,7 +121,7 @@ go run . start
 
 > 💡 **Tip**: The frontend build artifacts are embedded into the Go binary, so you must build the frontend before starting the backend.
 
-For an offline local build, use `pwsh -NoProfile -File scripts/build-local.ps1`. The default version is `v0.1.6-local.<timestamp>`. The helper writes only to a new `build/release-local/` directory, uses existing caches, and reports when the third-party license report is unavailable. Reviewed release materials use the separate [release contract](docs/reference/release-ci.md).
+For an offline local build, use `pwsh -NoProfile -File scripts/build-local.ps1`. The default version is `v0.1.7-local.<timestamp>`. The helper writes only to a new `build/release-local/` directory, uses existing caches, and reports when the third-party license report is unavailable. Reviewed release materials use the separate [release contract](docs/reference/release-ci.md).
 
 For local deployment validation, keep the executable, configuration, database, and logs in a separate directory outside the repository. See the [local deployment guide (Chinese)](docs/reference/local-deployment.md).
 
